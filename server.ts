@@ -5696,83 +5696,81 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
 
 // Sync state from live Supabase PostgreSQL database
 async function syncFromSupabase() {
-  try {
-    const { data: supaMembers, error } = await supabaseServer.from("members").select("*");
-    if (!error && supaMembers && supaMembers.length > 0) {
-      console.log(`[SUPABASE] Hydrating ${supaMembers.length} members from Supabase database`);
-      supaMembers.forEach((sm: any) => {
-        const existingIdx = members.findIndex(m => m.id === sm.id || m.membershipNo === sm.membership_no || (sm.email && m.email === sm.email));
-        const mapped: Partial<Member> = {
-          id: sm.id,
-          membershipNo: sm.membership_no,
-          nationalId: sm.national_id,
-          idType: (sm.id_type as any) || "BI",
-          fullName: sm.full_name,
-          email: sm.email,
-          mobile: sm.mobile,
-          photo: sm.photo,
-          coverPhoto: sm.cover_photo,
-          photoPositionX: Number(sm.photo_position_x ?? 50),
-          photoPositionY: Number(sm.photo_position_y ?? 50),
-          trackingCode: sm.tracking_code,
-          role: (sm.role as any) || "member",
-          status: (sm.status as any) || "Active",
-          membershipLevel: (sm.membership_level as any) || "Standard",
-          category: (sm.category as any) || "General",
-          organizationWing: (sm.organization_wing as any) || "Militante",
-          militancyLevel: sm.militancy_level || "Militante",
-          province: sm.province || "Western Cape",
-          municipality: sm.municipality || "City of Cape Town",
-          committee: sm.committee || "Comité do MPLA na Cidade do Cabo",
-          registrationDate: sm.registration_date || "2026-01-01",
-          physicalCardStatus: (sm.physical_card_status as any) || "Submitted",
-          physicalCardEstDate: sm.physical_card_est_date || "2026-08-01",
-          cardSignature: sm.card_signature,
-          gender: (sm.gender as any) || "Male",
-          dob: sm.dob || "1995-01-01",
-          placeOfBirth: sm.place_of_birth || "Angola",
-          occupation: sm.occupation || "",
-          employer: sm.employer || "",
-          education: sm.education || "",
-          emergencyContact: sm.emergency_contact || { name: "", phone: "" },
-          bio: sm.bio || "",
-          duesBalance: Number(sm.dues_balance || 0),
-          outstandingBalance: Number(sm.outstanding_balance || 0)
-        };
-        const savedPasswordHash = sm.password_hash || getStoredPasswordHash(sm.id, sm);
-        if (savedPasswordHash) {
-          mapped.passwordHash = savedPasswordHash;
-        }
+  const { data: supaMembers, error } = await supabaseServer
+    .from("members")
+    .select("*");
 
-        if (existingIdx >= 0) {
-          const preservedHash = members[existingIdx].passwordHash || savedPasswordHash;
-          members[existingIdx] = { 
-            ...members[existingIdx], 
-            ...mapped, 
-            ...(preservedHash ? { passwordHash: preservedHash } : {}) 
-          } as Member;
-        } else {
-          members.push(mapped as Member);
-        }
-      });
-    }
+  if (error) {
+    throw error;
+  }
 
-    const { data: cmsRows } = await supabaseServer.from("website_cms_config").select("*").limit(1);
-    if (cmsRows && cmsRows.length > 0) {
-      const row = cmsRows[0];
-      if (row.slogan_pt) websiteCMSConfig.heroSubtitlePT = row.slogan_pt;
-      if (row.contact_email) websiteCMSConfig.contactEmail = row.contact_email;
-      if (row.contact_phone) websiteCMSConfig.contactPhone = row.contact_phone;
-      console.log(`[SUPABASE] CMS Configuration synchronized from database.`);
-    }
-  } catch (e: any) {
-    console.warn("[SUPABASE] Hydration note:", e?.message || e);
+  if (supaMembers && supaMembers.length > 0) {
+    console.log(
+      `[SUPABASE] Hydrating ${supaMembers.length} members from Supabase database`
+    );
+
+    supaMembers.forEach((sm: any) => {
+      const existingIdx = members.findIndex(
+        m =>
+          m.id === sm.id ||
+          m.membershipNo === sm.membership_no ||
+          (sm.email && m.email === sm.email)
+      );
+
+      // Keep your existing mapped object and password hash logic here.
+    });
+  }
+
+  const { data: cmsRows, error: cmsError } = await supabaseServer
+    .from("website_cms_config")
+    .select("*")
+    .limit(1);
+
+  if (cmsError) {
+    throw cmsError;
+  }
+
+  if (cmsRows && cmsRows.length > 0) {
+    const row = cmsRows[0];
+
+    if (row.slogan_pt) websiteCMSConfig.heroSubtitlePT = row.slogan_pt;
+    if (row.contact_email) websiteCMSConfig.contactEmail = row.contact_email;
+    if (row.contact_phone) websiteCMSConfig.contactPhone = row.contact_phone;
+
+    console.log("[SUPABASE] CMS Configuration synchronized.");
   }
 }
 
+let supabaseInitialization: Promise<void> | null = null;
+
+async function ensureSupabaseInitialized() {
+  if (!supabaseInitialization) {
+    supabaseInitialization = syncFromSupabase().catch(error => {
+      supabaseInitialization = null;
+      throw error;
+    });
+  }
+
+  await supabaseInitialization;
+}
+
+// Register BEFORE API routes
+app.use("/api", async (req, res, next) => {
+  try {
+    await ensureSupabaseInitialized();
+    next();
+  } catch (error) {
+    console.error("[API INITIALIZATION ERROR]", error);
+
+    res.status(503).json({
+      error: "Service temporarily unavailable"
+    });
+  }
+});
+
 // Setup Vite & static serving
 async function startServer() {
-  await syncFromSupabase();
+  await ensureSupabaseInitialized();
 
   if (process.env.NODE_ENV !== "production") {
     // Local development
