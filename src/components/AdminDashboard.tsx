@@ -157,7 +157,7 @@ export default function AdminDashboard({
             </tbody>
           </table>
           <div class="footer">
-            Documento Oficial Emitido pelo Sistema Central do MPLA. Desenvolvido por NeuroGrowth Labs (www.ai.neurogrowthlabs.co.za).
+            Documento Oficial Emitido pelo Sistema Central do MPLA. Desenvolvido por NeuroGrowth Labs (neuroaidev.co.za).
           </div>
         </body>
       </html>

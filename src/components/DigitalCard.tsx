@@ -654,7 +654,7 @@ export default function DigitalCard({ member }: DigitalCardProps) {
 
           <div class="footer-legal">
             <span>© 2026 MPLA AFRICA DO SUL. Todos os direitos reservados. Em conformidade com a Carta Constitucional.</span>
-            <span>Developed by NeuroGrowth Labs <a href="https://www.neurogrowthlabs.co.za" target="_blank" style="color: #C8102E; text-decoration: none; font-weight: bold;">www.neurogrowthlabs.co.za</a> • Portal ID: M-1791641184163-SSL-2026</span>
+            <span>Developed by NeuroGrowth Labs <a href="https://neuroaidev.co.za" target="_blank" style="color: #C8102E; text-decoration: none; font-weight: bold;">neuroaidev.co.za</a> • Portal ID: M-1791641184163-SSL-2026</span>
           </div>
 
           <script>

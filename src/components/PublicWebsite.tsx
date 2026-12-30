@@ -3413,7 +3413,7 @@ export default function PublicWebsite({
             © 2026 MPLA AFRICA DO SUL. Todos os direitos reservados. Em conformidade com a Carta Constitucional.
           </span>
           <div className="text-xs font-medium text-slate-300 flex flex-wrap items-center justify-center gap-2">
-            <span>Developed by <strong className="text-white">NeuroGrowth Labs</strong> <a href="https://www.neurogrowthlabs.co.za" target="_blank" rel="noopener noreferrer" className="text-[#D4AF37] font-mono hover:underline font-bold">www.neurogrowthlabs.co.za</a></span>
+            <span>Developed by <strong className="text-white">NeuroGrowth Labs</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#D4AF37] font-mono hover:underline font-bold">neuroaidev.co.za</a></span>
             <span className="text-slate-600 hidden sm:inline">•</span>
             <span className="font-mono text-[10px] text-amber-300 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">Portal ID: M-1791641184163-SSL-2026</span>
           </div>

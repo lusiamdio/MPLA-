@@ -983,7 +983,7 @@ export default function App() {
         <div className="w-full flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="font-semibold text-slate-700">© 2026 MPLA AFRICA DO SUL. Todos os direitos reservados. Em conformidade com a Carta Constitucional.</p>
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-xs font-medium text-slate-600">
-            <span>Developed by <strong className="text-slate-800">NeuroGrowth Labs</strong> <a href="https://www.neurogrowthlabs.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-mono hover:underline font-bold">www.neurogrowthlabs.co.za</a></span>
+            <span>Developed by <strong className="text-slate-800">NeuroGrowth Labs</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-mono hover:underline font-bold">neuroaidev.co.za</a></span>
             <span className="hidden sm:inline text-slate-300">•</span>
             <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-semibold">Portal ID: M-1791641184163-SSL-2026</span>
           </div>

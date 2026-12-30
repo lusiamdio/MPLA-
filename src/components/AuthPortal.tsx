@@ -2050,7 +2050,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
               </div>
             </div>
             <div className="text-center sm:text-left text-xs font-medium text-slate-500 pt-1 flex flex-wrap items-center gap-2">
-              <span>Developed by <strong className="text-slate-800">NeuroGrowth Labs</strong> <a href="https://www.neurogrowthlabs.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-bold hover:underline font-mono">www.neurogrowthlabs.co.za</a></span>
+              <span>Developed by <strong className="text-slate-800">NeuroGrowth Labs</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-bold hover:underline font-mono">neuroaidev.co.za</a></span>
               <span className="text-slate-300">•</span>
               <span className="font-mono text-[10px] text-slate-500">Portal ID: M-1791641184163-SSL-2026</span>
             </div>
