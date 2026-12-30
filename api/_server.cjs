@@ -5552,7 +5552,7 @@ if (!IS_SERVERLESS) {
 }
 var server_default = app;
 
-// scripts/vercel-entry.ts
+// scripts/vercel-entry.cts
 async function handler(req, res) {
   try {
     await ensureInitialized();
