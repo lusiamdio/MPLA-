@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
-import {
+import type {
   Member,
   Announcement,
   PartyEvent,
