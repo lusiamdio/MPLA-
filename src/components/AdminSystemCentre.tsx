@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import MemberSecurityDiagnosticSuite from "./MemberSecurityDiagnosticSuite";
 import { showToast } from "../lib/notifications";
+import { safeFetchJson, safeFetchJsonQuiet } from "../utils/safeFetch";
 
 export default function AdminSystemCentre() {
   const [settings, setSettings] = useState<any>(null);
@@ -28,26 +29,16 @@ export default function AdminSystemCentre() {
   const [bdayLoading, setBdayLoading] = useState<boolean>(false);
 
   const fetchBirthdayStatus = async () => {
-    try {
-      const res = await fetch("/api/birthday-service/status");
-      if (res.ok) {
-        const data = await res.json();
-        setBdayStatus(data);
-      }
-    } catch (e) {
-      console.error(e);
-    }
+    const data = await safeFetchJsonQuiet("/api/birthday-service/status", undefined, null);
+    if (data) setBdayStatus(data);
   };
 
   const triggerBirthdayCheck = async () => {
     setBdayLoading(true);
     try {
-      const res = await fetch("/api/birthday-service/trigger", { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        setBdayStatus(data.result);
-        fetchBirthdayStatus();
-      }
+      const data = await safeFetchJson("/api/birthday-service/trigger", { method: "POST" }, "Erro ao executar verificação de aniversários.");
+      setBdayStatus(data.result);
+      fetchBirthdayStatus();
     } catch (e) {
       console.error(e);
     } finally {
@@ -58,11 +49,8 @@ export default function AdminSystemCentre() {
   // Load settings from backend
   const fetchSettings = async () => {
     try {
-      const res = await fetch("/api/system/settings");
-      if (res.ok) {
-        const data = await res.json();
-        setSettings(data);
-      }
+      const data = await safeFetchJson("/api/system/settings", undefined, "Erro ao carregar definições do sistema.");
+      setSettings(data);
     } catch (e) {
       console.error(e);
     } finally {
@@ -90,17 +78,14 @@ export default function AdminSystemCentre() {
   const handleUpdateSettings = async (updatedSettings: any) => {
     setSaving(true);
     try {
-      const res = await fetch("/api/system/settings", {
+      const data = await safeFetchJson("/api/system/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updatedSettings)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSettings(data);
-      }
-    } catch (e) {
-      console.error(e);
+      }, "Erro ao guardar definições do sistema.");
+      setSettings(data);
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao guardar definições.", "error");
     } finally {
       setSaving(false);
     }
@@ -125,13 +110,10 @@ export default function AdminSystemCentre() {
     setBackupLoading(true);
     setBackupResult(null);
     try {
-      const res = await fetch("/api/system/backup", { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        setBackupResult(data);
-      }
-    } catch (e) {
-      console.error(e);
+      const data = await safeFetchJson("/api/system/backup", { method: "POST" }, "Erro ao criar cópia de segurança.");
+      setBackupResult(data);
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao criar cópia de segurança.", "error");
     } finally {
       setBackupLoading(false);
     }
@@ -557,14 +539,11 @@ export default function AdminSystemCentre() {
                 <button
                   onClick={async () => {
                     try {
-                      const res = await fetch("/api/admin/system/cleanup", { method: "POST" });
-                      if (res.ok) {
-                        const data = await res.json();
-                        showToast(data.message || "Limpeza de dados concluída com sucesso!", "success");
-                        setTimeout(() => window.location.reload(), 1500);
-                      }
-                    } catch (e) {
-                      showToast("Erro ao executar limpeza de dados.", "error");
+                      const data = await safeFetchJson("/api/admin/system/cleanup", { method: "POST" }, "Erro ao executar limpeza de dados.");
+                      showToast(data.message || "Limpeza de dados concluída com sucesso!", "success");
+                      setTimeout(() => window.location.reload(), 1500);
+                    } catch (e: any) {
+                      showToast(e?.message || "Erro ao executar limpeza de dados.", "error");
                     }
                   }}
                   className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition shadow-xs cursor-pointer flex items-center justify-center gap-1.5"

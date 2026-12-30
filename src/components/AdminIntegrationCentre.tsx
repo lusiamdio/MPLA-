@@ -4,6 +4,7 @@ import {
   Fingerprint, MessageSquare, Mail, CreditCard, QrCode, HardDrive, MapPin, 
   Layers2, Users2, BarChart, AlertCircle, ShieldAlert, Cpu, DollarSign
 } from "lucide-react";
+import { safeFetchJson } from "../utils/safeFetch";
 
 export default function AdminIntegrationCentre() {
   const [integrations, setIntegrations] = useState<any>(null);
@@ -15,11 +16,8 @@ export default function AdminIntegrationCentre() {
   // Load integrations from backend
   const fetchIntegrations = async () => {
     try {
-      const res = await fetch("/api/system/integrations");
-      if (res.ok) {
-        const data = await res.json();
-        setIntegrations(data);
-      }
+      const data = await safeFetchJson("/api/system/integrations", undefined, "Erro ao carregar integrações.");
+      setIntegrations(data);
     } catch (e) {
       console.error(e);
     } finally {
@@ -35,15 +33,12 @@ export default function AdminIntegrationCentre() {
   const handleUpdateIntegration = async (updatedData: any) => {
     setSaving(true);
     try {
-      const res = await fetch("/api/system/integrations", {
+      const data = await safeFetchJson("/api/system/integrations", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updatedData)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setIntegrations(data);
-      }
+      }, "Erro ao atualizar integração.");
+      setIntegrations(data);
     } catch (e) {
       console.error(e);
     } finally {
@@ -81,21 +76,18 @@ export default function AdminIntegrationCentre() {
   const testConnection = async (key: string) => {
     setTestingKey(key);
     try {
-      const res = await fetch("/api/system/test-integration", {
+      const data = await safeFetchJson("/api/system/test-integration", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           key,
           provider: integrations[key].provider
         })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setTestResult(prev => ({
-          ...prev,
-          [key]: data.message
-        }));
-      }
+      }, "Comunicação com o Gateway falhou.");
+      setTestResult(prev => ({
+        ...prev,
+        [key]: data.message
+      }));
     } catch (e) {
       console.error(e);
       setTestResult(prev => ({

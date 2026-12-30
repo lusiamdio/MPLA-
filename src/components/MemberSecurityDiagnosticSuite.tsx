@@ -5,7 +5,9 @@ import {
   Eye, EyeOff, Sparkles, ChevronRight, Download
 } from "lucide-react";
 import { safePrintHtml } from "../lib/printUtils";
+import { escapeHtml } from "../lib/sanitize";
 import { showToast } from "../lib/notifications";
+import { safeFetchJson } from "../utils/safeFetch";
 
 interface DiagnosticTest {
   id: string;
@@ -56,16 +58,11 @@ export default function MemberSecurityDiagnosticSuite({
   const runDiagnostic = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/members/diagnostic");
-      if (res.ok) {
-        const json = await res.json();
-        setData(json);
-      } else {
-        showToast("Erro ao obter relatório diagnóstico do servidor.", "error");
-      }
-    } catch (e) {
+      const json = await safeFetchJson<DiagnosticResponse>("/api/members/diagnostic", undefined, "Erro ao obter relatório diagnóstico do servidor.");
+      setData(json);
+    } catch (e: any) {
       console.error("Diagnostic fetch error:", e);
-      showToast("Falha de conexão com o subsistema de diagnóstico.", "error");
+      showToast(e?.message || "Falha de conexão com o subsistema de diagnóstico.", "error");
     } finally {
       setLoading(false);
     }
@@ -74,21 +71,16 @@ export default function MemberSecurityDiagnosticSuite({
   const handleRemediate = async () => {
     setRemediating(true);
     try {
-      const res = await fetch("/api/members/diagnostic/remediate", {
+      const resData = await safeFetchJson("/api/members/diagnostic/remediate", {
         method: "POST"
-      });
-      const resData = await res.json();
-      if (res.ok) {
-        showToast(resData.message || "Remediação e otimização concluídas!", "success");
-        await runDiagnostic();
-        if (onRefreshParentData) {
-          onRefreshParentData();
-        }
-      } else {
-        showToast("Falha ao executar remediação automática.", "error");
+      }, "Falha ao executar remediação automática.");
+      showToast(resData.message || "Remediação e otimização concluídas!", "success");
+      await runDiagnostic();
+      if (onRefreshParentData) {
+        onRefreshParentData();
       }
-    } catch (err) {
-      showToast("Erro de rede durante o processo de remediação.", "error");
+    } catch (err: any) {
+      showToast(err?.message || "Erro de rede durante o processo de remediação.", "error");
     } finally {
       setRemediating(false);
     }
@@ -125,8 +117,8 @@ export default function MemberSecurityDiagnosticSuite({
           <div class="score-box">
             <div>
               <div style="font-size: 12px; text-transform: uppercase; font-weight: bold; color: #166534;">Índice Global de Segurança & Conformidade</div>
-              <div class="score-title">${data.overallScore}% — ${data.grade}</div>
-              <div style="font-size: 12px; color: #166534;">${data.testsPassed} de ${data.totalTests} testes de integridade aprovados com distinção.</div>
+              <div class="score-title">${escapeHtml(data.overallScore)}% — ${escapeHtml(data.grade)}</div>
+              <div style="font-size: 12px; color: #166534;">${escapeHtml(data.testsPassed)} de ${escapeHtml(data.totalTests)} testes de integridade aprovados com distinção.</div>
             </div>
           </div>
 
@@ -142,12 +134,12 @@ export default function MemberSecurityDiagnosticSuite({
             <tbody>
               ${data.tests.map(t => `
                 <tr>
-                  <td><strong>${t.name}</strong></td>
-                  <td>${t.category}</td>
-                  <td><span class="${t.status === 'pass' ? 'badge-pass' : 'badge-warn'}">${t.status.toUpperCase()}</span></td>
-                  <td>${t.message} ${t.details ? `(${t.details})` : ''}</td>
+                  <td><strong>${escapeHtml(t.name)}</strong></td>
+                  <td>${escapeHtml(t.category)}</td>
+                  <td><span class="${t.status === "pass" ? "badge-pass" : "badge-warn"}">${escapeHtml(t.status.toUpperCase())}</span></td>
+                  <td>${escapeHtml(t.message)} ${t.details ? `(${escapeHtml(t.details)})` : ""}</td>
                 </tr>
-              `).join('')}
+              `).join("")}
             </tbody>
           </table>
 

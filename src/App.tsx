@@ -24,6 +24,7 @@ import MemberPortalViews from "./components/MemberPortalViews";
 import PublicWebsite from "./components/PublicWebsite";
 import CardVerificationScanner from "./components/CardVerificationScanner";
 import { LOCAL_MPLA_PARTY_LOGO } from "./images";
+import { apiFetch, authHeaders, setAuthToken } from "./utils/safeFetch";
 
 import { 
   Award, ShieldCheck, User, Sparkles, LogOut, CheckCircle2, 
@@ -166,28 +167,28 @@ export default function App() {
   // Fetch initial database state from Node/Express server backend
   const fetchAllData = async () => {
     try {
-      const reqHeaders = { "Accept": "application/json" };
-      const chatFetchPromise = member?.id 
-        ? fetch(`/api/chats/${member.id}`, { headers: reqHeaders })
+      const reqHeaders = authHeaders({ "Accept": "application/json" });
+      const chatFetchPromise = member?.id && isAuthenticated
+        ? apiFetch(`/api/chats/${member.id}`, { headers: reqHeaders })
         : Promise.resolve(new Response(JSON.stringify([]), { headers: { "Content-Type": "application/json" } }));
 
       const [
         resM, resA, resE, resC, resP, resT, resCh, resL, resI, resN,
         resW, resLdr, resMap
       ] = await Promise.all([
-        fetch("/api/members", { headers: reqHeaders }),
-        fetch("/api/announcements", { headers: reqHeaders }),
-        fetch("/api/events", { headers: reqHeaders }),
-        fetch("/api/courses", { headers: reqHeaders }),
-        fetch("/api/polls", { headers: reqHeaders }),
-        fetch("/api/tickets", { headers: reqHeaders }),
+        apiFetch("/api/members", { headers: reqHeaders }),
+        apiFetch("/api/announcements", { headers: reqHeaders }),
+        apiFetch("/api/events", { headers: reqHeaders }),
+        apiFetch("/api/courses", { headers: reqHeaders }),
+        apiFetch("/api/polls", { headers: reqHeaders }),
+        apiFetch("/api/tickets", { headers: reqHeaders }),
         chatFetchPromise,
-        fetch("/api/audit-logs", { headers: reqHeaders }),
-        fetch("/api/inventory", { headers: reqHeaders }),
-        fetch("/api/admin/notifications", { headers: reqHeaders }),
-        fetch("/api/admin/website-config", { headers: reqHeaders }),
-        fetch("/api/admin/leadership", { headers: reqHeaders }),
-        fetch("/api/admin/map-stats", { headers: reqHeaders })
+        apiFetch("/api/audit-logs", { headers: reqHeaders }),
+        apiFetch("/api/inventory", { headers: reqHeaders }),
+        apiFetch("/api/admin/notifications", { headers: reqHeaders }),
+        apiFetch("/api/admin/website-config", { headers: reqHeaders }),
+        apiFetch("/api/admin/leadership", { headers: reqHeaders }),
+        apiFetch("/api/admin/map-stats", { headers: reqHeaders })
       ]);
 
       const dataM = await safeParse<Member[]>(resM, []);
@@ -234,7 +235,7 @@ export default function App() {
   // CMS Handlers
   const handleUpdateWebsiteConfig = async (newConfig: Partial<WebsiteCMSConfig>) => {
     try {
-      const res = await fetch("/api/admin/website-config", {
+      const res = await apiFetch("/api/admin/website-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newConfig)
@@ -247,7 +248,7 @@ export default function App() {
 
   const handleCreateAnnouncement = async (ann: Omit<Announcement, "id" | "date">) => {
     try {
-      const res = await fetch("/api/announcements", {
+      const res = await apiFetch("/api/announcements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(ann)
@@ -260,7 +261,7 @@ export default function App() {
 
   const handleUpdateAnnouncement = async (id: string, ann: Partial<Announcement>) => {
     try {
-      const res = await fetch(`/api/announcements/${id}`, {
+      const res = await apiFetch(`/api/announcements/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(ann)
@@ -273,7 +274,7 @@ export default function App() {
 
   const handleDeleteAnnouncement = async (id: string) => {
     try {
-      const res = await fetch(`/api/announcements/${id}`, {
+      const res = await apiFetch(`/api/announcements/${id}`, {
         method: "DELETE"
       });
       if (res.ok) fetchAllData();
@@ -284,7 +285,7 @@ export default function App() {
 
   const handleCreateEvent = async (evt: Omit<PartyEvent, "id" | "registeredCount" | "registeredMemberIds">) => {
     try {
-      const res = await fetch("/api/events", {
+      const res = await apiFetch("/api/events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(evt)
@@ -297,7 +298,7 @@ export default function App() {
 
   const handleUpdateEvent = async (id: string, evt: Partial<PartyEvent>) => {
     try {
-      const res = await fetch(`/api/events/${id}`, {
+      const res = await apiFetch(`/api/events/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(evt)
@@ -310,7 +311,7 @@ export default function App() {
 
   const handleDeleteEvent = async (id: string) => {
     try {
-      const res = await fetch(`/api/events/${id}`, {
+      const res = await apiFetch(`/api/events/${id}`, {
         method: "DELETE"
       });
       if (res.ok) fetchAllData();
@@ -321,7 +322,7 @@ export default function App() {
 
   const handleUpdateLeadership = async (newLeadership: LeadershipMember[]) => {
     try {
-      const res = await fetch("/api/admin/leadership", {
+      const res = await apiFetch("/api/admin/leadership", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newLeadership)
@@ -334,7 +335,7 @@ export default function App() {
 
   const handleUpdateMapStats = async (newMapStats: Record<string, MapProvinceStat>) => {
     try {
-      const res = await fetch("/api/admin/map-stats", {
+      const res = await apiFetch("/api/admin/map-stats", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newMapStats)
@@ -371,7 +372,7 @@ export default function App() {
   // Update member locally & post update to server
   const handleUpdateMember = async (id: string, updatedData: Partial<Member>) => {
     try {
-      const res = await fetch(`/api/members/${id}`, {
+      const res = await apiFetch(`/api/members/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updatedData)
@@ -386,7 +387,7 @@ export default function App() {
 
   const handleDeleteMember = async (id: string) => {
     try {
-      const res = await fetch(`/api/members/${id}`, {
+      const res = await apiFetch(`/api/members/${id}`, {
         method: "DELETE"
       });
       if (res.ok) {
@@ -399,7 +400,7 @@ export default function App() {
 
   const handleMarkNotificationAsRead = async (id: string) => {
     try {
-      const res = await fetch(`/api/admin/notifications/${id}/read`, {
+      const res = await apiFetch(`/api/admin/notifications/${id}/read`, {
         method: "POST"
       });
       if (res.ok) {
@@ -412,7 +413,7 @@ export default function App() {
 
   const handleUpdateInventory = async (updatedInv: Partial<InventoryStats>) => {
     try {
-      const res = await fetch("/api/inventory", {
+      const res = await apiFetch("/api/inventory", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updatedInv)
@@ -433,7 +434,7 @@ export default function App() {
   // Poll Voting
   const handleCastVote = async (pollId: string, option: string) => {
     try {
-      const res = await fetch(`/api/polls/${pollId}/vote`, {
+      const res = await apiFetch(`/api/polls/${pollId}/vote`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: member.id, option })
@@ -449,7 +450,7 @@ export default function App() {
   // Payment Processing
   const handleMakePayment = async (amount: number, purpose: string, method: string) => {
     try {
-      const res = await fetch("/api/payments", {
+      const res = await apiFetch("/api/payments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: member.id, amount, method, purpose })
@@ -465,7 +466,7 @@ export default function App() {
   // Ticket submission
   const handleNewTicketSubmit = async (type: SupportTicket["type"], description: string) => {
     try {
-      const res = await fetch("/api/tickets", {
+      const res = await apiFetch("/api/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: member.id, type, description })
@@ -481,7 +482,7 @@ export default function App() {
   // Reply to support ticket
   const handleTicketReply = async (ticketId: string, text: string) => {
     try {
-      const res = await fetch(`/api/tickets/${ticketId}/replies`, {
+      const res = await apiFetch(`/api/tickets/${ticketId}/replies`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sender: "member", senderName: member.fullName, text })
@@ -497,7 +498,7 @@ export default function App() {
   // Super Admin: Update ticket status and assigned officer
   const handleUpdateTicketStatus = async (ticketId: string, status: SupportTicket["status"], assignedOfficer?: string) => {
     try {
-      const res = await fetch(`/api/tickets/${ticketId}/status`, {
+      const res = await apiFetch(`/api/tickets/${ticketId}/status`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status, assignedOfficer })
@@ -513,7 +514,7 @@ export default function App() {
   // Super Admin: Reply to ticket as officer
   const handleAdminTicketReply = async (ticketId: string, text: string) => {
     try {
-      const res = await fetch(`/api/tickets/${ticketId}/replies`, {
+      const res = await apiFetch(`/api/tickets/${ticketId}/replies`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sender: "officer", senderName: "Comando Central HQ", text })
@@ -534,7 +535,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch(`/api/chats/${channelId}/messages`, {
+      const res = await apiFetch(`/api/chats/${channelId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sender: "member", senderName: member.fullName, text })
@@ -550,7 +551,7 @@ export default function App() {
   // Register Event attendance
   const handleRegisterEvent = async (eventId: string) => {
     try {
-      const res = await fetch(`/api/events/${eventId}/register`, {
+      const res = await apiFetch(`/api/events/${eventId}/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: member.id })
@@ -566,7 +567,7 @@ export default function App() {
   // Complete Academy masterclass course
   const handleCompleteCourse = async (courseId: string) => {
     try {
-      const res = await fetch(`/api/courses/${courseId}/complete`, {
+      const res = await apiFetch(`/api/courses/${courseId}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId: member.id })
@@ -579,7 +580,10 @@ export default function App() {
     }
   };
 
-  const handleLoginSuccess = (user: any, role: "member" | "admin") => {
+  const handleLoginSuccess = (user: any, role: "member" | "admin", token?: string) => {
+    if (token) {
+      setAuthToken(token);
+    }
     setIsAuthenticated(true);
     setUserRole(role);
     setCurrentPortal(role);
@@ -589,8 +593,14 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    setAuthToken(null);
     setIsAuthenticated(false);
     setUserRole(null);
+    setMembers([]);
+    setTickets([]);
+    setChatChannels([]);
+    setAuditLogs([]);
+    setAdminNotifications([]);
     setActiveView("website");
   };
 

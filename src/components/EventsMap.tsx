@@ -85,35 +85,53 @@ export default function EventsMap({
 
       const marker = L.marker([evt.lat, evt.lng], { icon: customIcon }).addTo(map);
 
-      // Popup Content
+      // Popup Content (safe DOM creation prevents HTML injection from event fields)
       const popupHtml = document.createElement("div");
       popupHtml.className = "p-2 space-y-2 text-left min-w-[200px]";
-      popupHtml.innerHTML = `
-        <div class="flex items-center justify-between border-b border-slate-100 pb-1.5">
-          <span class="text-[9px] font-mono font-bold uppercase text-[#C8102E] bg-red-50 border border-red-100 px-1.5 py-0.5 rounded">
-            Comité ${evt.organizer}
-          </span>
-          <span class="text-[9px] font-mono font-bold text-slate-500">${evt.province || "SADC"}</span>
-        </div>
-        <h5 class="font-bold text-xs text-slate-900 leading-snug">${evt.title}</h5>
-        <p class="text-[10px] text-slate-600">${evt.venue || evt.location}</p>
-        <div class="text-[10px] text-slate-500 font-mono">
-          📅 ${new Date(evt.date).toLocaleDateString("pt-PT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
-        </div>
-        <div class="pt-1">
-          <button id="btn-map-reg-${evt.id}" class="w-full py-1.5 ${isReg ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-[#C8102E] hover:bg-red-700'} text-white font-bold text-[10px] rounded-lg transition cursor-pointer">
-            ${isReg ? '✓ Inscrição Confirmada' : 'Confirmar Presença'}
-          </button>
-        </div>
-      `;
 
-      // Attach registration button event listener
-      const btn = popupHtml.querySelector(`#btn-map-reg-${evt.id}`);
-      if (btn) {
-        btn.addEventListener("click", () => {
-          onRegisterEvent(evt.id);
-        });
-      }
+      const headerRow = document.createElement("div");
+      headerRow.className = "flex items-center justify-between border-b border-slate-100 pb-1.5";
+
+      const orgBadge = document.createElement("span");
+      orgBadge.className = "text-[9px] font-mono font-bold uppercase text-[#C8102E] bg-red-50 border border-red-100 px-1.5 py-0.5 rounded";
+      orgBadge.textContent = `Comité ${evt.organizer || ""}`;
+
+      const provBadge = document.createElement("span");
+      provBadge.className = "text-[9px] font-mono font-bold text-slate-500";
+      provBadge.textContent = evt.province || "SADC";
+
+      headerRow.appendChild(orgBadge);
+      headerRow.appendChild(provBadge);
+
+      const titleEl = document.createElement("h5");
+      titleEl.className = "font-bold text-xs text-slate-900 leading-snug";
+      titleEl.textContent = evt.title || "";
+
+      const venueEl = document.createElement("p");
+      venueEl.className = "text-[10px] text-slate-600";
+      venueEl.textContent = evt.venue || evt.location || "";
+
+      const dateEl = document.createElement("div");
+      dateEl.className = "text-[10px] text-slate-500 font-mono";
+      dateEl.textContent = `📅 ${new Date(evt.date).toLocaleDateString("pt-PT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+
+      const btnWrap = document.createElement("div");
+      btnWrap.className = "pt-1";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `w-full py-1.5 ${isReg ? "bg-emerald-600 hover:bg-emerald-700" : "bg-[#C8102E] hover:bg-red-700"} text-white font-bold text-[10px] rounded-lg transition cursor-pointer`;
+      btn.textContent = isReg ? "✓ Inscrição Confirmada" : "Confirmar Presença";
+      btn.addEventListener("click", () => {
+        onRegisterEvent(evt.id);
+      });
+
+      btnWrap.appendChild(btn);
+      popupHtml.appendChild(headerRow);
+      popupHtml.appendChild(titleEl);
+      popupHtml.appendChild(venueEl);
+      popupHtml.appendChild(dateEl);
+      popupHtml.appendChild(btnWrap);
 
       marker.bindPopup(popupHtml);
       marker.on("click", () => {

@@ -1,50 +1,85 @@
 /**
- * Universal safe fetch and JSON response parser.
+ * Universal safe fetch and JSON response parser with in-memory Bearer token support.
  * Protects against HTML error pages (404, 502, 503, "The page cannot be found...")
  * that cause "SyntaxError: Unexpected token 'T', 'The page c'... is not valid JSON".
+ *
+ * Security: Session tokens are held strictly in memory (never localStorage/sessionStorage).
  */
+
+let inMemoryAuthToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  inMemoryAuthToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getAuthToken(): string | null {
+  return inMemoryAuthToken;
+}
+
+export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  if (inMemoryAuthToken) {
+    headers["Authorization"] = `Bearer ${inMemoryAuthToken}`;
+  }
+  return headers;
+}
+
+function mergeInitWithAuth(init?: RequestInit): RequestInit {
+  const headers = new Headers(init?.headers || {});
+  if (inMemoryAuthToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${inMemoryAuthToken}`);
+  }
+  return { ...init, headers };
+}
+
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return fetch(input, mergeInitWithAuth(init));
+}
+
 export async function safeFetchJson<T = any>(
   input: RequestInfo | URL,
   init?: RequestInit,
   defaultErrorMessage = "Ocorreu uma falha na comunicação com o servidor."
 ): Promise<T> {
-  const response = await fetch(input, init);
-  const contentType = response.headers.get("content-type") || "";
+  const response = await fetch(input, mergeInitWithAuth(init));
+  const rawText = await response.text();
+  let parsed: any = null;
+  let isValidJson = false;
 
-  if (contentType.includes("application/json")) {
+  if (rawText) {
     try {
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data?.error || data?.message || defaultErrorMessage);
-      }
-      return data as T;
-    } catch (err: any) {
-      if (err.message && !err.message.includes("is not valid JSON")) {
-        throw err;
-      }
+      parsed = JSON.parse(rawText);
+      isValidJson = true;
+    } catch {
+      isValidJson = false;
     }
   }
 
-  // Response was not JSON (e.g. HTML 404, 502, 503 or plain text)
-  const text = await response.text();
   if (!response.ok) {
+    if (isValidJson && parsed && (parsed.error || parsed.message)) {
+      throw new Error(parsed.error || parsed.message);
+    }
     if (
-      text.toLowerCase().includes("the page") ||
-      text.includes("<!DOCTYPE") ||
-      text.includes("<html")
+      rawText.toLowerCase().includes("the page") ||
+      rawText.includes("<!DOCTYPE") ||
+      rawText.includes("<html")
     ) {
       throw new Error(
-        `O servidor está temporariamente indisponível (HTTP ${response.status}). Por favor, tente novamente.`
+        `O servidor ou rota da API não está disponível (HTTP ${response.status}). Por favor, tente novamente.`
       );
     }
-    throw new Error(text.slice(0, 150) || defaultErrorMessage);
+    throw new Error(rawText.slice(0, 150) || defaultErrorMessage);
   }
 
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error(defaultErrorMessage);
+  if (isValidJson) {
+    return parsed as T;
   }
+
+  if (!rawText) {
+    return {} as T;
+  }
+
+  throw new Error(defaultErrorMessage);
 }
 
 /**
@@ -56,7 +91,7 @@ export async function safeFetchJsonQuiet<T = any>(
   fallback: T = {} as T
 ): Promise<T> {
   try {
-    const res = await fetch(input, init);
+    const res = await fetch(input, mergeInitWithAuth(init));
     if (!res.ok) return fallback;
     const contentType = res.headers.get("content-type") || "";
     if (!contentType.includes("application/json")) return fallback;

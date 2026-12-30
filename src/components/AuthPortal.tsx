@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { PHOTO_SAMPLES, COVER_SAMPLES, LOCAL_MPLA_PARTY_LOGO } from "../images";
 import { validateAngolanIdentification, sanitizeAngolanIdInput } from "../utils/angolanIdValidator";
+import { setAuthToken, safeFetchJsonQuiet } from "../utils/safeFetch";
 
 // Global Diaspora regional mapping for adaptive dropdowns
 const PROVINCE_MAPPING: { 
@@ -38,7 +39,7 @@ const PROVINCE_MAPPING: {
 };
 
 interface AuthPortalProps {
-  onLoginSuccess: (user: any, role: "member" | "admin") => void;
+  onLoginSuccess: (user: any, role: "member" | "admin", token?: string) => void;
   onBackToWeb?: () => void;
   initialMode?: "signin" | "signup";
 }
@@ -52,6 +53,8 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
     }
   }, [initialMode]);
   const [role, setRole] = useState<"member" | "admin">("member");
+  const [adminNeedsSetup, setAdminNeedsSetup] = useState(false);
+  const [adminSetupConfirm, setAdminSetupConfirm] = useState("");
   
   // Sign in fields
   const [identifier, setIdentifier] = useState("");
@@ -61,6 +64,17 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(false);
   const [language, setLanguage] = useState("PT");
+
+  useEffect(() => {
+    if (role === "admin") {
+      safeFetchJsonQuiet<{ needsSetup?: boolean }>("/api/auth/admin-status", undefined, { needsSetup: false })
+        .then((status) => {
+          setAdminNeedsSetup(Boolean(status?.needsSetup));
+        });
+    } else {
+      setAdminNeedsSetup(false);
+    }
+  }, [role]);
 
   // OTP Fields
   const [otpCode, setOtpCode] = useState<string[]>(Array(6).fill(""));
@@ -202,37 +216,37 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
 
   // Safe JSON response parser to prevent "Unexpected token 'T', 'The page c'... is not valid JSON" errors
   const safeFetchJson = async (response: Response, defaultError: string) => {
-    const contentType = response.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
+    const rawText = await response.text();
+    let parsed: any = null;
+    let isValidJson = false;
+
+    if (rawText) {
       try {
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || defaultError);
-        }
-        return data;
-      } catch (err: any) {
-        if (err.message && !err.message.includes("is not valid JSON")) {
-          throw err;
-        }
+        parsed = JSON.parse(rawText);
+        isValidJson = true;
+      } catch {
+        isValidJson = false;
       }
     }
 
-    // When the server or proxy returns an HTML page (e.g. 404, 502, "The page cannot be found...")
-    const rawText = await response.text();
     if (!response.ok) {
-      if (rawText.includes("The page") || rawText.includes("<!DOCTYPE") || rawText.includes("<html")) {
-        throw new Error("O servidor ou a rede retornou uma página de erro inesperada. Por favor, tente novamente.");
+      if (isValidJson && parsed && (parsed.error || parsed.message)) {
+        throw new Error(parsed.error || parsed.message);
+      }
+      if (rawText.toLowerCase().includes("the page") || rawText.includes("<!DOCTYPE") || rawText.includes("<html")) {
+        throw new Error(`O servidor ou rota da API não está disponível (HTTP ${response.status}). Por favor, tente novamente.`);
       }
       throw new Error(rawText.slice(0, 160) || defaultError);
     }
-    try {
-      return JSON.parse(rawText);
-    } catch {
-      throw new Error(defaultError);
+
+    if (isValidJson) {
+      return parsed;
     }
+
+    throw new Error(defaultError);
   };
 
-  // Handle Login submission
+  // Handle Login submission (or first-run Super Admin setup when not yet configured)
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!identifier) {
@@ -240,6 +254,35 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
       return;
     }
     setErrorMsg("");
+
+    if (role === "admin" && adminNeedsSetup) {
+      if (password.length < 10) {
+        setErrorMsg("A palavra-passe inicial do Super Administrador deve ter pelo menos 10 caracteres.");
+        return;
+      }
+      if (password !== adminSetupConfirm) {
+        setErrorMsg("As palavras-passe de confirmação não coincidem.");
+        return;
+      }
+      setLoading(true);
+      try {
+        const response = await fetch("/api/auth/admin-setup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: identifier, password })
+        });
+        const data = await safeFetchJson(response, "Não foi possível concluir a configuração inicial do administrador.");
+        setAdminNeedsSetup(false);
+        if (data.token) setAuthToken(data.token);
+        onLoginSuccess(data.user, data.role, data.token);
+      } catch (err: any) {
+        setErrorMsg(err.message || "Falha na configuração inicial do administrador.");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -259,7 +302,8 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
         localStorage.removeItem("nda_remembered_identifier");
       }
 
-      onLoginSuccess(data.user, data.role);
+      if (data.token) setAuthToken(data.token);
+      onLoginSuccess(data.user, data.role, data.token);
     } catch (err: any) {
       setErrorMsg(err.message || "Ocorreu um erro inesperado durante o início de sessão.");
     } finally {
@@ -296,7 +340,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
         body: JSON.stringify({ phone: identifier })
       });
 
-      if (!response.ok) throw new Error("Falha ao enviar código de segurança OTP.");
+      await safeFetchJson(response, "Falha ao enviar código de segurança OTP.");
 
       setOtpSentTo(maskPhone);
       setCountdown(59);
@@ -330,7 +374,8 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
 
       const data = await safeFetchJson(response, "Código de verificação OTP inválido ou expirado.");
 
-      onLoginSuccess(data.user, data.role);
+      if (data.token) setAuthToken(data.token);
+      onLoginSuccess(data.user, data.role, data.token);
     } catch (err: any) {
       setErrorMsg(err.message || "Rejeição do código de verificação.");
     } finally {
@@ -437,6 +482,9 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
 
       const data = await safeFetchJson(response, "O registo de militante não foi aceite. Verifique os dados introduzidos.");
 
+      if (data?.token) {
+        setAuthToken(data.token);
+      }
       clearSignUpDraft();
       setMode("success");
     } catch (err: any) {
@@ -746,6 +794,34 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                     </div>
                   </div>
 
+                  {/* First-run Admin Setup notice & confirmation */}
+                  {role === "admin" && adminNeedsSetup && (
+                    <div className="space-y-3">
+                      <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs leading-relaxed">
+                        <strong>Configuração Inicial:</strong> Defina uma palavra-passe segura (mín. 10 caracteres) para proteger o acesso de Super Administrador. Esta ação fica bloqueada após a primeira configuração.
+                      </div>
+                      <div className="space-y-2">
+                        <label htmlFor="admin_setup_confirm" className="block text-xs font-semibold text-[#111827]">
+                          Confirmar Palavra-passe de Super Administrador
+                        </label>
+                        <div className="relative">
+                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#6B7280]">
+                            <Lock className="w-5 h-5" />
+                          </div>
+                          <input
+                            id="admin_setup_confirm"
+                            type={showPassword ? "text" : "password"}
+                            required
+                            value={adminSetupConfirm}
+                            onChange={(e) => setAdminSetupConfirm(e.target.value)}
+                            placeholder="Repita a palavra-passe inicial"
+                            className="block w-full pl-11 pr-4 py-3.5 h-[52px] bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder-[#6B7280] focus:ring-1 focus:ring-[#C8102E] focus:border-[#C8102E] focus:outline-hidden"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Remember me */}
                   <div className="flex items-center">
                     <input
@@ -769,6 +845,8 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                   >
                     {loading ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : role === "admin" && adminNeedsSetup ? (
+                      "Configurar Palavra-passe de Administrador"
                     ) : (
                       "Iniciar Sessão"
                     )}

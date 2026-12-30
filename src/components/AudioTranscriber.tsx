@@ -4,6 +4,7 @@ import {
   Upload, Sparkles, Copy, Check, FileAudio, AlertCircle, Loader2 
 } from "lucide-react";
 import { showToast } from "../lib/notifications";
+import { safeFetchJson } from "../utils/safeFetch";
 
 interface AudioTranscriberProps {
   onTranscribeComplete?: (text: string) => void;
@@ -209,7 +210,7 @@ export default function AudioTranscriber({
       reader.readAsDataURL(audioBlob);
       const audioBase64 = await base64Promise;
 
-      const response = await fetch("/api/ai/transcribe", {
+      const data = await safeFetchJson("/api/ai/transcribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -217,13 +218,7 @@ export default function AudioTranscriber({
           mimeType: audioMime,
           prompt: customPrompt.trim() || undefined,
         }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Falha ao processar a transcrição.");
-      }
+      }, "Falha ao processar a transcrição.");
 
       const text = data.text || "";
       setTranscribedText(text);

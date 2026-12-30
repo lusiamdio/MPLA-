@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { VodaPayMerchantOverview, VodaPaySettlementBatch, VodaPayPaymentLink, PaymentLog } from "../types";
 import { safePrintHtml } from "../lib/printUtils";
+import { escapeHtml, safeUrl } from "../lib/sanitize";
+import { safeFetchJson } from "../utils/safeFetch";
 import { 
   Building2, CreditCard, DollarSign, Repeat, ArrowLeftRight, 
   Search, Filter, CheckCircle2, AlertCircle, RefreshCw, Download, 
@@ -38,8 +40,7 @@ export default function VodaPayMerchantPortal() {
   const fetchMerchantData = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/vodapay/merchant/overview");
-      const data = await res.json();
+      const data = await safeFetchJson("/api/vodapay/merchant/overview", undefined, "Erro ao carregar dados do VodaPay Merchant.");
       if (data.success) {
         setOverview(data.overview);
         setSettlements(data.settlementBatches || []);
@@ -65,7 +66,7 @@ export default function VodaPayMerchantPortal() {
     e.preventDefault();
     setCreatingLink(true);
     try {
-      const res = await fetch("/api/vodapay/merchant/payment-links", {
+      const data = await safeFetchJson("/api/vodapay/merchant/payment-links", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -75,8 +76,7 @@ export default function VodaPayMerchantPortal() {
           recipientName: newLinkRecipientName,
           recipientPhone: newLinkRecipientPhone
         })
-      });
-      const data = await res.json();
+      }, "Erro ao criar link VodaPay.");
       if (data.success && data.link) {
         setPaymentLinks([data.link, ...paymentLinks]);
         setCreateLinkModalOpen(false);
@@ -101,7 +101,7 @@ export default function VodaPayMerchantPortal() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Standee Oficial VodaPay Chop-Chop - ${branch.branchName}</title>
+          <title>Standee Oficial VodaPay Chop-Chop - ${escapeHtml(branch.branchName)}</title>
           <style>
             @page { size: A4 portrait; margin: 15mm; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0F172A; text-align: center; margin: 0; padding: 20px; }
@@ -122,13 +122,13 @@ export default function VodaPayMerchantPortal() {
           <div class="card">
             <span class="badge">VODAPAY CHOP-CHOP • SCAN TO PAY</span>
             <h1>MPLA ÁFRICA DO SUL</h1>
-            <h2>${branch.branchName}</h2>
+            <h2>${escapeHtml(branch.branchName)}</h2>
             
             <p style="font-size: 14px; color: #475569; margin: 0;">Pague as suas quotas de militante, emissão de cartão e donativos instantaneamente.</p>
             
             <div class="qr-frame">
-              <img src="${branch.qrUrl}" class="qr-img" alt="QR Code VodaPay" />
-              <div class="till">TILL NO: ${branch.tillNumber} • TERM: ${branch.terminalId}</div>
+              <img src="${escapeHtml(safeUrl(branch.qrUrl))}" class="qr-img" alt="QR Code VodaPay" />
+              <div class="till">TILL NO: ${escapeHtml(branch.tillNumber)} • TERM: ${escapeHtml(branch.terminalId)}</div>
             </div>
 
             <div class="steps">
@@ -141,7 +141,7 @@ export default function VodaPayMerchantPortal() {
 
             <div class="footer">
               <strong>Comité do MPLA na África do Sul • Delegação Oficial</strong><br />
-              Endereço: ${branch.address}<br />
+              Endereço: ${escapeHtml(branch.address)}<br />
               Processamento seguro via Vodacom Financial Services (Pty) Ltd.
             </div>
           </div>

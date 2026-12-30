@@ -3,6 +3,7 @@ import { PaymentLog, AbsaRecurringSubscription, AbsaFxRate, AbsaOAuthTokenInfo, 
 import QuarterlyFinancialReport from "./QuarterlyFinancialReport";
 import VodaPayMerchantPortal from "./VodaPayMerchantPortal";
 import { showToast } from "../lib/notifications";
+import { apiFetch, safeFetchJson, safeFetchJsonQuiet } from "../utils/safeFetch";
 import { 
   Building2, CreditCard, DollarSign, Repeat, ArrowLeftRight, 
   Search, Filter, CheckCircle2, AlertCircle, RefreshCw, Download, 
@@ -68,14 +69,14 @@ export default function AdminPaymentManagement() {
     setLoading(true);
     try {
       const [ovRes, pmRes, subRes, aisRes, txRes, fxRes, tokRes, audRes] = await Promise.all([
-        fetch("/api/absa/admin/overview").then(r => r.json()).catch(() => null),
-        fetch("/api/payments").then(r => r.json()).catch(() => []),
-        fetch("/api/absa/recurring-schedules").then(r => r.json()).catch(() => []),
-        fetch("/api/absa/ais/accounts").then(r => r.json()).catch(() => ({ accounts: [] })),
-        fetch("/api/absa/ais/transactions").then(r => r.json()).catch(() => ({ transactions: [] })),
-        fetch("/api/absa/fx/rates").then(r => r.json()).catch(() => ({ rates: [] })),
-        fetch("/api/absa/oauth/token").then(r => r.json()).catch(() => null),
-        fetch("/api/absa/audit/reconciliation").then(r => r.json()).catch(() => null)
+        safeFetchJsonQuiet("/api/absa/admin/overview", undefined, null),
+        safeFetchJsonQuiet("/api/payments", undefined, []),
+        safeFetchJsonQuiet("/api/absa/recurring-schedules", undefined, []),
+        safeFetchJsonQuiet("/api/absa/ais/accounts", undefined, { accounts: [] }),
+        safeFetchJsonQuiet("/api/absa/ais/transactions", undefined, { transactions: [] }),
+        safeFetchJsonQuiet("/api/absa/fx/rates", undefined, { rates: [] }),
+        safeFetchJsonQuiet("/api/absa/oauth/token", undefined, null),
+        safeFetchJsonQuiet("/api/absa/audit/reconciliation", undefined, null)
       ]);
 
       if (ovRes) setOverview(ovRes);
@@ -96,8 +97,7 @@ export default function AdminPaymentManagement() {
   const handleRefreshOAuthToken = async () => {
     setTokenRefreshing(true);
     try {
-      const res = await fetch("/api/absa/oauth/token", { method: "POST" });
-      const data = await res.json();
+      const data = await safeFetchJson("/api/absa/oauth/token", { method: "POST" }, "Erro ao atualizar token OAuth.");
       if (data) {
         setTokenInfo(data);
       }
@@ -111,8 +111,7 @@ export default function AdminPaymentManagement() {
   const handleRunAudit = async () => {
     setAuditScanning(true);
     try {
-      const res = await fetch("/api/absa/audit/run", { method: "POST" });
-      const json = await res.json();
+      const json = await safeFetchJson("/api/absa/audit/run", { method: "POST" }, "Erro ao executar auditoria.");
       if (json.report) {
         setAuditReport(json.report);
       }
@@ -126,12 +125,11 @@ export default function AdminPaymentManagement() {
   const handleResolveDiscrepancy = async (discrepancyId: string, action: string = "auto_sync") => {
     setResolvingDiscrepancyId(discrepancyId);
     try {
-      const res = await fetch("/api/absa/audit/resolve-item", {
+      const json = await safeFetchJson("/api/absa/audit/resolve-item", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ discrepancyId, resolutionAction: action })
-      });
-      const json = await res.json();
+      }, "Erro ao conciliar item.");
       if (json.success && json.report) {
         setAuditReport(json.report);
         fetchAllData();
@@ -146,8 +144,7 @@ export default function AdminPaymentManagement() {
   const handleAutoReconcileAll = async () => {
     setAuditScanning(true);
     try {
-      const res = await fetch("/api/absa/audit/auto-reconcile-all", { method: "POST" });
-      const json = await res.json();
+      const json = await safeFetchJson("/api/absa/audit/auto-reconcile-all", { method: "POST" }, "Erro ao auto-conciliar em lote.");
       if (json.report) {
         setAuditReport(json.report);
         fetchAllData();
@@ -159,28 +156,36 @@ export default function AdminPaymentManagement() {
     }
   };
 
-  const handleDownloadCSV = () => {
+  const handleDownloadCSV = async () => {
     setIsExporting(true);
-    const params = new URLSearchParams();
-    if (exportStartDate) params.append("startDate", exportStartDate);
-    if (exportEndDate) params.append("endDate", exportEndDate);
-    if (exportStatus && exportStatus !== "All") params.append("status", exportStatus);
-    if (exportMethod && exportMethod !== "All") params.append("method", exportMethod);
+    try {
+      const params = new URLSearchParams();
+      if (exportStartDate) params.append("startDate", exportStartDate);
+      if (exportEndDate) params.append("endDate", exportEndDate);
+      if (exportStatus && exportStatus !== "All") params.append("status", exportStatus);
+      if (exportMethod && exportMethod !== "All") params.append("method", exportMethod);
 
-    const exportUrl = `/api/payments/export/csv?${params.toString()}`;
-    
-    // Create hidden link and trigger download
-    const link = document.createElement("a");
-    link.href = exportUrl;
-    link.setAttribute("download", `Relatorio_Pagamentos_MPLA_Absa_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    setTimeout(() => {
+      const exportUrl = `/api/payments/export/csv?${params.toString()}`;
+      const resp = await apiFetch(exportUrl);
+      if (!resp.ok) {
+        throw new Error("Não foi possível exportar o relatório CSV.");
+      }
+      const blob = await resp.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.setAttribute("download", `Relatorio_Pagamentos_MPLA_Absa_${new Date().toISOString().split("T")[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      showToast("Relatório CSV exportado com sucesso!", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Erro ao exportar CSV.", "error");
+    } finally {
       setIsExporting(false);
       setExportModalOpen(false);
-    }, 800);
+    }
   };
 
   useEffect(() => {
@@ -208,21 +213,20 @@ export default function AdminPaymentManagement() {
     if (!selectedTxForRefund) return;
     setActionLoading(true);
     try {
-      const resp = await fetch("/api/absa/admin/refund", {
+      const data = await safeFetchJson("/api/absa/admin/refund", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           paymentId: selectedTxForRefund.id,
           reason: refundReason
         })
-      });
-      const data = await resp.json();
+      }, "Erro ao processar reembolso.");
       if (data.success) {
         setRefundModalOpen(false);
         fetchAllData();
       }
-    } catch (err) {
-      console.error("Refund error:", err);
+    } catch (err: any) {
+      showToast(err?.message || "Erro ao processar reembolso.", "error");
     } finally {
       setActionLoading(false);
     }
@@ -231,7 +235,7 @@ export default function AdminPaymentManagement() {
   // Toggle Recurring status
   const handleToggleRecurring = async (subId: string) => {
     try {
-      await fetch(`/api/absa/recurring-schedules/${subId}/toggle`, { method: "POST" });
+      await apiFetch(`/api/absa/recurring-schedules/${subId}/toggle`, { method: "POST" });
       fetchAllData();
     } catch (err) {
       console.error("Toggle error:", err);
@@ -242,7 +246,7 @@ export default function AdminPaymentManagement() {
   const handleCancelRecurring = async (subId: string) => {
     if (!confirm("Tem a certeza de que deseja cancelar este mandato de débito automático Absa?")) return;
     try {
-      await fetch(`/api/absa/recurring-schedules/${subId}/cancel`, { method: "POST" });
+      await apiFetch(`/api/absa/recurring-schedules/${subId}/cancel`, { method: "POST" });
       fetchAllData();
     } catch (err) {
       console.error("Cancel error:", err);
@@ -252,14 +256,13 @@ export default function AdminPaymentManagement() {
   // Immediate Scheduled Run
   const handleTriggerRun = async (subId: string) => {
     try {
-      const res = await fetch(`/api/absa/recurring-schedules/${subId}/trigger-run`, { method: "POST" });
-      const data = await res.json();
+      const data = await safeFetchJson(`/api/absa/recurring-schedules/${subId}/trigger-run`, { method: "POST" }, "Erro ao executar ciclo de débito.");
       if (data.success) {
         showToast("Ciclo de débito automático executado com sucesso e quota registada!", "success");
         fetchAllData();
       }
-    } catch (err) {
-      console.error("Run error:", err);
+    } catch (err: any) {
+      showToast(err?.message || "Erro ao executar ciclo de débito.", "error");
     }
   };
 
@@ -268,12 +271,11 @@ export default function AdminPaymentManagement() {
     setTestingGateway(true);
     setTestResult(null);
     try {
-      const res = await fetch("/api/system/test-integration", {
+      const data = await safeFetchJson("/api/system/test-integration", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: "absaPay", provider: "Absa Pay Open Banking" })
-      });
-      const data = await res.json();
+      }, "Erro de ligação");
       setTestResult(data);
     } catch (err: any) {
       setTestResult({ success: false, message: err.message || "Erro de ligação" });
@@ -287,16 +289,15 @@ export default function AdminPaymentManagement() {
     setTestingVodapayGateway(true);
     setVodapayTestResult(null);
     try {
-      const res = await fetch("/api/vodapay/gateway/test-connection", {
+      const data = await safeFetchJson("/api/vodapay/test-gateway", {
         method: "POST",
         headers: { "Content-Type": "application/json" }
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      }, "Falha na comunicação com o Gateway VodaPay.");
+      if (data.success) {
         setVodapayTestResult({
           success: true,
           message: data.message || "Conexão com Gateway VodaPay (Vodacom SuperApp API v2) validada com sucesso!",
-          config: data.config
+          config: data
         });
       } else {
         setVodapayTestResult({
@@ -1237,27 +1238,17 @@ export default function AdminPaymentManagement() {
               </div>
             )}
 
-            {/* Token String Preview */}
-            {tokenInfo?.access_token && (
+            {/* Token String Preview (masked) */}
+            {tokenInfo?.tokenMasked && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                  <span>Bearer Access Token em Cache:</span>
+                  <span>Bearer Access Token em Cache (Mascarado):</span>
                   <span className="text-[11px] font-mono text-slate-400">
                     Expira em: {tokenInfo.expiresAt ? new Date(tokenInfo.expiresAt).toLocaleTimeString() : "--"}
                   </span>
                 </div>
                 <div className="p-3 bg-slate-900 rounded-2xl text-emerald-400 font-mono text-xs break-all flex items-center justify-between gap-3">
-                  <span className="truncate">{tokenInfo.access_token}</span>
-                  <button 
-                    type="button" 
-                    onClick={() => {
-                      navigator.clipboard.writeText(tokenInfo.access_token);
-                    }}
-                    className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition"
-                    title="Copiar Token"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
+                  <span className="truncate">{tokenInfo.tokenMasked}</span>
                 </div>
               </div>
             )}

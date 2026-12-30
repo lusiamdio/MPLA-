@@ -1610,27 +1610,32 @@ function DocumentsManagerView({ member }: { member: Member }) {
 
     try {
       setUploading(true);
-      const res = await fetch("/api/documents/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: newDocTitle,
-          category: newDocCategory,
-          sender: member.id,
-          recipientId: "super-admin",
-          fileName: selectedFileName,
-          description: newDocDescription
-        })
-      });
+      const data = await safeFetchJson(
+        "/api/documents/upload",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: newDocTitle,
+            category: newDocCategory,
+            sender: member.id,
+            recipientId: "super-admin",
+            fileName: selectedFileName,
+            description: newDocDescription
+          })
+        },
+        "Erro ao enviar ficheiro. Tente novamente."
+      );
 
-      const data = await res.json();
-      if (data.success) {
+      if (data?.success) {
         showToast("Documento submetido e enviado ao Super Administrador em tempo real!", "success");
         setShowUploadModal(false);
         setNewDocTitle("");
         setNewDocDescription("");
         setSelectedFileName("");
         fetchDocuments();
+      } else {
+        showToast(data?.message || data?.error || "Erro ao enviar ficheiro. Tente novamente.", "error");
       }
     } catch (err) {
       showToast("Erro ao enviar ficheiro. Tente novamente.", "error");
@@ -1978,17 +1983,29 @@ function PaymentsDashboardView({ member, onMakePayment }: { member: Member, onMa
   };
 
   const handleToggleBlockCard = async () => {
+    const previousStatus = cardStatus;
+    const newStatus = cardStatus === 'Active' ? 'Blocked' : 'Active';
     try {
-      const newStatus = cardStatus === 'Active' ? 'Blocked' : 'Active';
       setCardStatus(newStatus);
-      await fetch(`/api/members/${member.id}/virtual-card`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "toggle_block" })
-      });
-      showToast(`Cartão virtual ${newStatus === 'Active' ? 'desbloqueado' : 'bloqueado'} com sucesso.`, "info");
+      const data = await safeFetchJson(
+        `/api/members/${encodeURIComponent(member.id)}/virtual-card`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "toggle_block" })
+        },
+        "Não foi possível atualizar o estado do cartão virtual."
+      );
+      if (data?.success) {
+        showToast(`Cartão virtual ${newStatus === 'Active' ? 'desbloqueado' : 'bloqueado'} com sucesso.`, "info");
+      } else {
+        setCardStatus(previousStatus);
+        showToast(data?.message || data?.error || "Não foi possível atualizar o estado do cartão virtual.", "error");
+      }
     } catch (err) {
+      setCardStatus(previousStatus);
       console.error("Error toggling card status:", err);
+      showToast("Não foi possível atualizar o estado do cartão virtual.", "error");
     }
   };
 
@@ -1996,16 +2013,21 @@ function PaymentsDashboardView({ member, onMakePayment }: { member: Member, onMa
     e.preventDefault();
     try {
       setFunding(true);
-      const res = await fetch(`/api/members/${member.id}/virtual-card`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "fund", amount: fundAmount })
-      });
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeFetchJson(
+        `/api/members/${encodeURIComponent(member.id)}/virtual-card`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "fund", amount: fundAmount })
+        },
+        "Erro ao recarregar o cartão via Whop."
+      );
+      if (data?.success && data?.member) {
         setCardBalance(data.member.virtualCardBalance);
         setShowFundModal(false);
         showToast(`Sucesso! Foram recarregados R${fundAmount}.00 no seu cartão virtual via Whop Gateway.`, "success");
+      } else {
+        showToast(data?.message || data?.error || "Erro ao recarregar o cartão via Whop.", "error");
       }
     } catch (err) {
       showToast("Erro ao recarregar o cartão via Whop.", "error");

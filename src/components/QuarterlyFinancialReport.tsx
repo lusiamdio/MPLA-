@@ -8,6 +8,7 @@ import {
   PieChart as PieIcon, BarChart3, CheckCircle2, Target, Download,
   Layers, RefreshCw, Filter, Sparkles, Building2
 } from "lucide-react";
+import { safeFetchJson } from "../utils/safeFetch";
 
 interface QuarterlyReportData {
   year: number;
@@ -63,8 +64,7 @@ export default function QuarterlyFinancialReport() {
   const fetchReport = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/absa/reports/quarterly?year=${selectedYear}`);
-      const json = await res.json();
+      const json = await safeFetchJson<QuarterlyReportData>(`/api/absa/reports/quarterly?year=${encodeURIComponent(selectedYear)}`, undefined, "Erro ao carregar relatório trimestral.");
       setData(json);
     } catch (err) {
       console.error("Erro ao carregar relatório trimestral:", err);

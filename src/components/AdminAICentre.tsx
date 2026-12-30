@@ -5,6 +5,7 @@ import {
   Search, ShieldAlert, CheckCircle, FileText, Heart, Send, Mic 
 } from "lucide-react";
 import AudioTranscriber from "./AudioTranscriber";
+import { safeFetchJson } from "../utils/safeFetch";
 
 export default function AdminAICentre() {
   const [activeTool, setActiveTool] = useState<"assistant" | "duplicates" | "anomalies" | "sentiment" | "forecast" | "transcribe">("assistant");
@@ -27,12 +28,11 @@ export default function AdminAICentre() {
   const fetchExecSummary = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/analyze", {
+      const data = await safeFetchJson("/api/ai/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "summary" })
-      });
-      const data = await res.json();
+      }, "Falha ao gerar o resumo executivo.");
       setExecSummary(data.result);
     } catch (e) {
       console.error(e);
@@ -52,12 +52,11 @@ export default function AdminAICentre() {
     setLoading(true);
 
     try {
-      const res = await fetch("/api/ai/ask", {
+      const data = await safeFetchJson("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: userMsg })
-      });
-      const data = await res.json();
+      }, "Erro ao comunicar com o serviço de inteligência.");
       setChatHistory(prev => [...prev, { sender: "ai", text: data.text || "Nenhuma resposta recebida." }]);
     } catch (err) {
       setChatHistory(prev => [...prev, { sender: "ai", text: "Erro ao comunicar com o serviço de inteligência. Certifique-se de que as credenciais estão configuradas nas Definições." }]);
@@ -69,12 +68,11 @@ export default function AdminAICentre() {
   const scanDuplicates = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/analyze", {
+      const data = await safeFetchJson("/api/ai/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "duplicate" })
-      });
-      const data = await res.json();
+      }, "Erro ao analisar duplicados.");
       setDuplicates(data.result || []);
     } catch (e) {
       console.error(e);
@@ -87,12 +85,11 @@ export default function AdminAICentre() {
   const scanAnomalies = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/analyze", {
+      const data = await safeFetchJson("/api/ai/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "anomaly" })
-      });
-      const data = await res.json();
+      }, "Erro ao analisar anomalias.");
       setAnomalies(data.result || []);
     } catch (e) {
       console.error(e);
@@ -105,12 +102,11 @@ export default function AdminAICentre() {
   const scanSentiment = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/analyze", {
+      const data = await safeFetchJson("/api/ai/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "sentiment" })
-      });
-      const data = await res.json();
+      }, "Erro ao analisar sentimento.");
       setSentiment(data.result || []);
     } catch (e) {
       console.error(e);
@@ -123,12 +119,11 @@ export default function AdminAICentre() {
   const scanForecast = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/analyze", {
+      const data = await safeFetchJson("/api/ai/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: "forecast" })
-      });
-      const data = await res.json();
+      }, "Erro ao gerar previsão.");
       setForecast(data.result);
     } catch (e) {
       console.error(e);

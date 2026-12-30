@@ -2,7 +2,6 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
@@ -28,12 +27,14 @@ import {
 
 dotenv.config();
 
-export const app = express();
+const app = express();
+
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
 
 // Security Headers Middleware
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-XSS-Protection", "1; mode=block");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
   next();
@@ -42,10 +43,10 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-// Rate Limiter for Authentication and Sensitive Endpoints
+// Rate Limiter for Authentication and Sensitive Endpoints (with periodic cleanup)
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
 function authRateLimiter(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const ip = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "client";
+  const ip = req.ip || req.socket.remoteAddress || "client";
   const now = Date.now();
   const windowMs = 15 * 60 * 1000; // 15 minutes window
   const maxAttempts = 35; // 35 attempts per 15 min per IP
@@ -67,6 +68,17 @@ function authRateLimiter(req: express.Request, res: express.Response, next: expr
 // In-Memory Cryptographic OTP Store with Expiration & Attempts limit
 const otpStore = new Map<string, { code: string; expiresAt: number; attempts: number }>();
 
+// Periodically evict expired rate-limit & OTP entries to prevent unbounded memory growth
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, val] of rateLimitMap.entries()) {
+    if (now > val.resetTime) rateLimitMap.delete(key);
+  }
+  for (const [key, val] of otpStore.entries()) {
+    if (now > val.expiresAt) otpStore.delete(key);
+  }
+}, 5 * 60 * 1000).unref();
+
 // Constant-time string comparison to prevent timing attacks
 function timingSafeEqual(a: string, b: string): boolean {
   try {
@@ -79,29 +91,145 @@ function timingSafeEqual(a: string, b: string): boolean {
   }
 }
 
-// Cryptographic Secret for Tamper-Proof Digital Card Signatures
-const CARD_HMAC_SECRET = process.env.CARD_SECRET || "MPLA-SECURE-CARD-HMAC-2026-KEY";
+// Cryptographic Secrets (read from env; ephemeral random fallback if unset so secrets are never hardcoded)
+const CARD_HMAC_SECRET = process.env.CARD_SECRET || crypto.randomBytes(32).toString("hex");
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 
 function generateCardSignature(m: Partial<Member>): string {
   const payload = `${m.id || ""}|${m.membershipNo || ""}|${m.nationalId || ""}|${m.registrationDate || ""}|${m.province || "ZA"}|${m.committee || "MPLA"}`;
   return crypto.createHmac("sha256", CARD_HMAC_SECRET).update(payload).digest("hex").slice(0, 32).toUpperCase();
 }
 
+// Signed Bearer Session Tokens (stateless HMAC-SHA256, held in client memory only)
+interface SessionPayload {
+  sub: string;
+  role: "admin" | "member";
+  email?: string;
+  fullName?: string;
+  membershipNo?: string;
+  iat: number;
+  exp: number;
+}
+
+const SESSION_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+
+function createSessionToken(payload: Omit<SessionPayload, "iat" | "exp">): string {
+  const now = Math.floor(Date.now() / 1000);
+  const fullPayload: SessionPayload = {
+    ...payload,
+    iat: now,
+    exp: now + SESSION_TTL_SECONDS
+  };
+  const encoded = Buffer.from(JSON.stringify(fullPayload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function getSession(req: express.Request): SessionPayload | null {
+  const authHeader = req.headers.authorization || "";
+  if (!authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.slice(7).trim();
+  const dotIdx = token.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const encoded = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(encoded).digest("base64url");
+  if (!timingSafeEqual(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as SessionPayload;
+    if (!parsed || typeof parsed.sub !== "string" || !parsed.role || typeof parsed.exp !== "number") return null;
+    if (Math.floor(Date.now() / 1000) > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const session = getSession(req);
+  if (!session) {
+    return res.status(401).json({ error: "Autenticação necessária. Por favor, inicie sessão." });
+  }
+  (req as any).session = session;
+  next();
+}
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const session = getSession(req);
+  if (!session) {
+    return res.status(401).json({ error: "Autenticação de administrador necessária." });
+  }
+  if (session.role !== "admin") {
+    return res.status(403).json({ error: "Acesso negado. Apenas administradores autorizados podem executar esta ação." });
+  }
+  (req as any).session = session;
+  next();
+}
+
+function isLegacyHash(storedHash: string): boolean {
+  return Boolean(storedHash && !storedHash.startsWith("scrypt:") && storedHash.includes(":"));
+}
+
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.createHash("sha256").update(password + salt).digest("hex");
-  return `${salt}:${hash}`;
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
 }
 
 function verifyPassword(password: string, storedHash: string): boolean {
-  if (!storedHash || !storedHash.includes(":")) return false;
+  if (!storedHash || !password) return false;
+  if (storedHash.startsWith("scrypt:")) {
+    const parts = storedHash.split(":");
+    if (parts.length !== 3) return false;
+    const [, salt, originalHash] = parts;
+    try {
+      const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+      return timingSafeEqual(originalHash, derived);
+    } catch {
+      return false;
+    }
+  }
+  // Backward-compatible verification for legacy salt:sha256 entries (upgraded to scrypt on login)
+  if (!storedHash.includes(":")) return false;
   const [salt, originalHash] = storedHash.split(":");
   const testHash = crypto.createHash("sha256").update(password + salt).digest("hex");
   return timingSafeEqual(originalHash, testHash);
 }
 
-// Persistent Credentials & Password Hash Vault
-const CREDENTIALS_VAULT_PATH = path.join(process.cwd(), "data", "credentials_vault.json");
+// CSV Formula Injection & Quote Escaping Helper
+function csvSafeCell(value: unknown): string {
+  let str = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+// Mask secret strings before returning API responses to admin UI
+function maskSecret(value: string | undefined | null): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (raw.length <= 8) return "••••••••";
+  return `${raw.slice(0, 4)}••••${raw.slice(-4)}`;
+}
+
+function isMaskedPlaceholder(value: unknown): boolean {
+  const str = String(value ?? "");
+  return str.includes("••••") || /^\w{4,12}\.{3}\w{3,6}$/.test(str);
+}
+
+// Persistent Credentials & Password Hash Vault (Vercel deployment bundle is read-only; use /tmp there)
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.NOW_REGION);
+const CREDENTIALS_VAULT_PATH = IS_SERVERLESS
+  ? path.join("/tmp", "mpla_data", "credentials_vault.json")
+  : path.join(process.cwd(), "data", "credentials_vault.json");
+const ADMIN_VAULT_KEY = "__mpla_super_admin__";
+const ALLOWED_ADMIN_EMAILS = new Set([
+  "comitemplacapetown@gmail.com",
+  "admin@mpla-sa.org",
+  "admin@mpla.org",
+  "admin"
+]);
 const credentialsVault = new Map<string, string>(); // identifier (lower email / memNo / id / phone) -> passwordHash
 
 function loadCredentialsVault(): void {
@@ -133,6 +261,28 @@ function saveCredentialsVault(): void {
   } catch (err: any) {
     console.warn("[CREDENTIALS VAULT] Warning saving vault:", err?.message || err);
   }
+}
+
+function isAdminConfigured(): boolean {
+  const envPass = (process.env.ADMIN_PASSCODE || "").trim();
+  return Boolean(envPass) || credentialsVault.has(ADMIN_VAULT_KEY);
+}
+
+function verifyAdminPassword(password: string): boolean {
+  if (!password) return false;
+  const envPass = (process.env.ADMIN_PASSCODE || "").trim();
+  if (envPass && timingSafeEqual(password, envPass)) {
+    return true;
+  }
+  const vaultHash = credentialsVault.get(ADMIN_VAULT_KEY);
+  if (vaultHash && verifyPassword(password, vaultHash)) {
+    if (isLegacyHash(vaultHash)) {
+      credentialsVault.set(ADMIN_VAULT_KEY, hashPassword(password));
+      saveCredentialsVault();
+    }
+    return true;
+  }
+  return false;
 }
 
 function recordMemberPassword(member: Partial<Member>, passwordHash: string): void {
@@ -1452,52 +1602,112 @@ app.get("/api/generate-membership-no", (req, res) => {
   res.json({ success: true, membershipNo });
 });
 
+// Admin Setup Status & One-Time First-Run Bootstrap Flow
+app.get("/api/auth/admin-status", (_req, res) => {
+  res.json({
+    needsSetup: !isAdminConfigured(),
+    envManaged: Boolean((process.env.ADMIN_PASSCODE || "").trim())
+  });
+});
+
+app.post("/api/auth/admin-setup", authRateLimiter, (req, res) => {
+  if (isAdminConfigured()) {
+    return res.status(403).json({ error: "A palavra-passe do administrador já foi configurada. Por favor, inicie sessão." });
+  }
+  const { email, password } = req.body || {};
+  const cleanEmail = String(email || "comitemplacapetown@gmail.com").trim().toLowerCase();
+  if (!ALLOWED_ADMIN_EMAILS.has(cleanEmail)) {
+    return res.status(400).json({ error: "E-mail de administrador não autorizado para configuração inicial." });
+  }
+  if (!password || typeof password !== "string" || password.length < 10) {
+    return res.status(400).json({ error: "A palavra-passe inicial do administrador deve ter pelo menos 10 caracteres." });
+  }
+
+  credentialsVault.set(ADMIN_VAULT_KEY, hashPassword(password));
+  saveCredentialsVault();
+
+  const adminUser = {
+    id: "admin-hq",
+    membershipNo: "MPLA-ADMIN-HQ-99",
+    fullName: "Comité de MPLA Cape Town Super Admin",
+    email: cleanEmail === "admin" ? "comitemplacapetown@gmail.com" : cleanEmail,
+    photo: "https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop",
+    status: "Active"
+  };
+
+  const token = createSessionToken({
+    sub: adminUser.id,
+    role: "admin",
+    email: adminUser.email,
+    fullName: adminUser.fullName,
+    membershipNo: adminUser.membershipNo
+  });
+
+  logAction("Super Admin", "Authentication", "Initial Admin Setup", `Completed first-run admin credential setup for ${adminUser.email}`);
+  return res.status(201).json({
+    success: true,
+    role: "admin",
+    token,
+    user: adminUser
+  });
+});
+
 // Authentication API
 app.post("/api/auth/login", authRateLimiter, async (req, res) => {
-  const { identifier, password, role, otpCode } = req.body;
+  const { identifier, password, role, otpCode } = req.body || {};
   if (!identifier) {
-    return res.status(400).json({ error: "Identification details are required to login." });
+    return res.status(400).json({ error: "Os dados de identificação são obrigatórios para iniciar sessão." });
   }
 
   // Check Admin first
   if (role === "admin") {
-    const cleanId = identifier.trim().toLowerCase();
-    const isSuperAdminEmail = 
-      cleanId === "comitemplacapetown@gmail.com" || 
-      cleanId === "admin@mpla-sa.org" || 
-      cleanId === "admin@mpla.org" || 
-      cleanId === "admin";
+    if (!isAdminConfigured()) {
+      return res.status(403).json({
+        error: "A conta de Super Administrador ainda não foi configurada. Defina uma palavra-passe inicial segura no formulário de configuração.",
+        needsAdminSetup: true
+      });
+    }
 
-    const isValidAdminPassword = 
-      timingSafeEqual(password || "", "Comitempla2@26") || 
-      timingSafeEqual(password || "", "admin123");
+    const cleanId = String(identifier).trim().toLowerCase();
+    const isSuperAdminEmail = ALLOWED_ADMIN_EMAILS.has(cleanId);
+    const isValidAdminPassword = typeof password === "string" && verifyAdminPassword(password);
 
     if (isSuperAdminEmail && isValidAdminPassword) {
-      logAction("Super Admin", "Authentication", "Admin Login Success", `Super Admin (${cleanId}) authenticated successfully via secure tunnel`);
+      const adminUser = {
+        id: "admin-hq",
+        membershipNo: "MPLA-ADMIN-HQ-99",
+        fullName: "Comité de MPLA Cape Town Super Admin",
+        email: cleanId === "admin" ? "comitemplacapetown@gmail.com" : cleanId,
+        photo: "https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop",
+        status: "Active"
+      };
+      const token = createSessionToken({
+        sub: adminUser.id,
+        role: "admin",
+        email: adminUser.email,
+        fullName: adminUser.fullName,
+        membershipNo: adminUser.membershipNo
+      });
+      logAction("Super Admin", "Authentication", "Admin Login Success", `Super Admin (${cleanId}) authenticated successfully`);
       return res.json({
         success: true,
         role: "admin",
-        user: {
-          id: "admin-hq",
-          membershipNo: "MPLA-ADMIN-HQ-99",
-          fullName: "Comité de MPLA Cape Town Super Admin",
-          email: "comitemplacapetown@gmail.com",
-          photo: "https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop",
-          status: "Active"
-        }
+        token,
+        user: adminUser
       });
     } else {
-      logAction("Anonymous", "Authentication", "Admin Login Failure", `Attempted admin login with: ${identifier}`);
-      return res.status(401).json({ error: "Incorrect admin email/ID or security password." });
+      logAction("Anonymous", "Authentication", "Admin Login Failure", `Attempted admin login with: ${cleanId}`);
+      return res.status(401).json({ error: "E-mail/ID de administrador ou palavra-passe de segurança incorretos." });
     }
   }
 
   // Member login checks: email, membershipNo (Número de Militante), or phone number
-  const rawQuery = identifier.trim();
+  const rawQuery = String(identifier).trim();
   const query = rawQuery.toLowerCase();
   const cleanPhone = rawQuery.replace(/[^0-9]/g, '');
 
-  // If OTP is provided, verify against cryptographic in-memory OTP store
+  // Track whether OTP was cryptographically verified
+  let otpVerified = false;
   if (otpCode) {
     const cleanKey = cleanPhone.length >= 9 ? cleanPhone : query;
     const stored = otpStore.get(cleanKey) || otpStore.get(rawQuery) || otpStore.get(query);
@@ -1516,8 +1726,8 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
       stored.attempts++;
       return res.status(401).json({ error: "Código de verificação OTP incorreto." });
     }
-    // Successfully verified OTP
     otpStore.delete(cleanKey);
+    otpVerified = true;
   }
 
   let found = members.find(m => {
@@ -1526,7 +1736,6 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
     const mNatId = (m.nationalId || '').toLowerCase().trim();
     const mPhoneClean = (m.mobile || '').replace(/[^0-9]/g, '');
 
-    // Match email, membershipNo, nationalId, or exact/suffix phone match (>= 9 digits to prevent false substring matches)
     if (mEmail === query) return true;
     if (mNo === query) return true;
     if (mNatId === query) return true;
@@ -1535,16 +1744,27 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
     return false;
   });
 
-  // If not found in local memory, check live Supabase PostgreSQL database
-  if (!found) {
+  // If not found in local memory, query Supabase using safe separate parameterized lookups (prevents filter injection)
+  if (!found && rawQuery.length >= 3 && rawQuery.length <= 160) {
     try {
-      const { data: supaMember, error: smErr } = await supabaseServer
-        .from("members")
-        .select("*")
-        .or(`email.ilike.${query},membership_no.ilike.${query},national_id.ilike.${query}`)
-        .maybeSingle();
+      const lookupCols: Array<"email" | "membership_no" | "national_id"> = rawQuery.includes("@")
+        ? ["email"]
+        : ["membership_no", "national_id", "email"];
 
-      if (supaMember && !smErr) {
+      let supaMember: any = null;
+      for (const col of lookupCols) {
+        const { data, error } = await supabaseServer
+          .from("members")
+          .select("*")
+          .eq(col, col === "email" ? query : rawQuery.toUpperCase())
+          .maybeSingle();
+        if (!error && data) {
+          supaMember = data;
+          break;
+        }
+      }
+
+      if (supaMember) {
         const mappedMember: Member = {
           id: supaMember.id,
           membershipNo: supaMember.membership_no,
@@ -1580,6 +1800,7 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
           education: supaMember.education || "Ensino Secundário",
           outstandingBalance: Number(supaMember.outstanding_balance || 0),
           duesBalance: Number(supaMember.dues_balance || 0),
+          passwordHash: supaMember.password_hash || undefined,
           leadershipRoles: [],
           registeredEvents: [],
           completedCourses: [],
@@ -1593,109 +1814,82 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
     }
   }
 
-  // Check Supabase Auth engine if password provided (by query email or by found.email)
-  const authTargetEmail = query.includes("@") ? query : (found?.email || "");
-  if (password && authTargetEmail) {
-    try {
-      const { data: supaAuthData } = await supabaseServer.auth.signInWithPassword({
-        email: authTargetEmail,
-        password: String(password)
-      });
-      if (supaAuthData?.user && found) {
-        (found as any).auth_user_id = supaAuthData.user.id;
-        const newHash = hashPassword(password);
-        found.passwordHash = newHash;
-        recordMemberPassword(found, newHash);
-      }
-    } catch (_authErr) {}
+  if (!found) {
+    logAction("Anonymous", "Authentication", "Member Login Failure", `No active registration matches credential: ${query}`);
+    return res.status(401).json({ error: "Credenciais de Militante não encontradas. Se ainda não tem conta, utilize a opção de Registo." });
   }
 
-  if (found) {
-    const storedHash = getStoredPasswordHash(identifier, found);
+  // Verify credentials strictly: require verified OTP OR valid password (local scrypt/legacy hash or Supabase Auth)
+  let passwordVerified = false;
+  if (!otpVerified) {
+    const storedHash = getStoredPasswordHash(rawQuery, found);
 
-    // If member has password set, verify if password was provided and valid (unless authenticated via OTP)
-    if (storedHash && !otpCode) {
-      if (!password || !verifyPassword(password, storedHash)) {
-        logAction(found.fullName, "Authentication", "Member Login Failed", `Incorrect password for member: ${identifier}`);
-        return res.status(401).json({ error: "Palavra-passe de militante incorrecta. Por favor, verifique a sua senha ou solicite um código OTP móvel." });
+    if (typeof password === "string" && password.length > 0) {
+      if (storedHash && verifyPassword(password, storedHash)) {
+        passwordVerified = true;
+        // Transparently upgrade legacy SHA-256 hash to scrypt on successful login
+        if (isLegacyHash(storedHash)) {
+          const upgraded = hashPassword(password);
+          found.passwordHash = upgraded;
+          recordMemberPassword(found, upgraded);
+        }
+      } else if (found.email && found.email.includes("@")) {
+        try {
+          const { data: supaAuthData } = await supabaseServer.auth.signInWithPassword({
+            email: found.email,
+            password: String(password)
+          });
+          if (supaAuthData?.user) {
+            passwordVerified = true;
+            (found as any).auth_user_id = supaAuthData.user.id;
+            const newHash = hashPassword(password);
+            found.passwordHash = newHash;
+            recordMemberPassword(found, newHash);
+          }
+        } catch (_authErr) {}
       }
-    } else if (!storedHash && password && password.length >= 8) {
-      // Set initial password hash on first password login
-      const newHash = hashPassword(password);
-      found.passwordHash = newHash;
-      recordMemberPassword(found, newHash);
     }
 
-    if (!found.cardSignature) {
-      found.cardSignature = generateCardSignature(found);
-    }
-
-    logAction(found.fullName, "Authentication", "Member Login Success", `Logged in securely using credential: ${identifier}`);
-    const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeUser } = found;
-    return res.json({
-      success: true,
-      role: "member",
-      user: safeUser
-    });
-  } else {
-    // Auto-generate profile if query is a valid email
-    if (query.includes("@") && query.includes(".")) {
-      const generatedNo = generateUniqueMembershipNo(members, "ZA");
-      const newMember: Member = {
-        id: `m-${Date.now()}`,
-        membershipNo: generatedNo,
-        nationalId: `900101509${Math.floor(1000 + Math.random() * 9000)}`,
-        idType: "BI",
-        fullName: query.split("@")[0].split(/[._-]+/).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(" "),
-        email: query,
-        mobile: cleanPhone.length >= 9 ? `+${cleanPhone}` : "+27 82 000 0000",
-        photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&h=400&q=80",
-        status: "Active",
-        membershipLevel: "Standard",
-        category: "General",
-        organizationWing: "Militante",
-        militancyLevel: "Militante",
-        province: "Gauteng",
-        municipality: "City of Johannesburg",
-        committee: "Comité de MPLA África do Sul",
-        registrationDate: new Date().toISOString().split("T")[0],
-        physicalCardStatus: "Submitted",
-        physicalCardEstDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-        outstandingBalance: 0,
-        gender: "Male",
-        dob: "1990-01-01",
-        maritalStatus: "Single",
-        emergencyContact: { name: "Contacto de Emergência", phone: "+27 82 111 1111" },
-        occupation: "Militante",
-        employer: "Independente",
-        education: "Licenciatura",
-        leadershipRoles: [],
-        registeredEvents: [],
-        completedCourses: [],
-        votedPolls: {}
-      };
-      if (password && password.length >= 8) {
-        newMember.passwordHash = hashPassword(password);
+    if (!passwordVerified) {
+      if (!storedHash && (!password || String(password).length < 8)) {
+        return res.status(401).json({ error: "Esta conta ainda não tem palavra-passe configurada. Utilize o Registo para ativar a sua palavra-passe ou entre com código OTP." });
       }
-      newMember.cardSignature = generateCardSignature(newMember);
-      members.push(newMember);
-      logAction(newMember.fullName, "Authentication", "Auto-Registration", `Auto-registered new email: ${query}`);
-      const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeAuto } = newMember;
-      return res.json({
-        success: true,
-        role: "member",
-        user: safeAuto
-      });
+      logAction(found.fullName, "Authentication", "Member Login Failed", `Invalid credentials for member: ${found.membershipNo}`);
+      return res.status(401).json({ error: "Palavra-passe de militante incorrecta. Por favor, verifique a sua senha ou solicite um código OTP móvel." });
     }
-    logAction("Anonymous", "Authentication", "Member Login Failure", `No active registration matches credential: ${identifier}`);
-    return res.status(401).json({ error: "Credenciais de Militante não encontradas. Introduza o seu E-mail, Número de Militante ou Telemóvel correcto." });
   }
+
+  if (!found.cardSignature) {
+    found.cardSignature = generateCardSignature(found);
+  }
+
+  const effectiveRole: "admin" | "member" = found.role === "admin" ? "admin" : "member";
+  const token = createSessionToken({
+    sub: found.id,
+    role: effectiveRole,
+    email: found.email,
+    fullName: found.fullName,
+    membershipNo: found.membershipNo
+  });
+
+  logAction(found.fullName, "Authentication", "Member Login Success", `Logged in securely using ${otpVerified ? "OTP" : "password"}`);
+  const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeUser } = found;
+  return res.json({
+    success: true,
+    role: effectiveRole,
+    token,
+    user: safeUser
+  });
 });
 
-// Member Management
-app.get("/api/members", (req, res) => {
-  // Mask sensitive financial and authentication fields to protect member privacy
-  const safeMembers = members.map(m => {
+// Member Management (authenticated; admins see all records, members see only their own)
+app.get("/api/members", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
+  const source = session.role === "admin"
+    ? members
+    : members.filter(m => m.id === session.sub);
+
+  const safeMembers = source.map(m => {
     if (!m.cardSignature) {
       m.cardSignature = generateCardSignature(m);
     }
@@ -1705,7 +1899,7 @@ app.get("/api/members", (req, res) => {
   res.json(safeMembers);
 });
 
-app.post("/api/members", (req, res) => {
+app.post("/api/members", requireAdmin, (req, res) => {
   const wing = req.body.organizationWing || "Militante";
   let militancyLevel = "Militante";
   if (wing === "JMPLA") militancyLevel = "Militante / JMPLA";
@@ -1776,66 +1970,79 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
 
   if (existingIdx !== -1) {
     const existing = members[existingIdx];
-    // If user is registering to claim / activate credentials:
-    if (!existing.passwordHash || (password && String(password).length >= 8)) {
-      if (password) {
-        existing.passwordHash = hashPassword(String(password));
-        recordMemberPassword(existing, existing.passwordHash);
-      }
-      existing.fullName = fullName ? String(fullName).trim() : existing.fullName;
-      existing.mobile = mobile ? String(mobile).trim() : existing.mobile;
-      if (photo) existing.photo = photo;
-      if (organizationWing) existing.organizationWing = organizationWing;
+    const hasExistingPassword = Boolean(getStoredPasswordHash(existing.email || cleanEmail, existing));
 
-      // Also create/link in Supabase Auth
-      if (cleanEmail && password) {
-        try {
-          const { data: saUser } = await supabaseServer.auth.signUp({
-            email: cleanEmail,
-            password: String(password),
-            options: {
-              data: {
-                full_name: existing.fullName,
-                national_id: existing.nationalId,
-                mobile: existing.mobile,
-                membership_no: existing.membershipNo
-              }
-            }
-          });
-          if (saUser?.user) {
-            (existing as any).auth_user_id = saUser.user.id;
-          }
-        } catch (_e) {}
-      }
-
-      // Sync updated credentials to Supabase members
-      try {
-        const { error: upErr } = await supabaseServer.from("members").upsert({
-          id: existing.id,
-          membership_no: existing.membershipNo,
-          national_id: existing.nationalId,
-          id_type: existing.idType || "BI",
-          full_name: existing.fullName,
-          email: existing.email,
-          mobile: existing.mobile,
-          photo: existing.photo,
-          role: existing.role || "member",
-          status: existing.status || "Active",
-          organization_wing: existing.organizationWing || "Militante"
-        });
-        if (upErr) {
-          console.warn("[SUPABASE] Member update warning:", upErr.message);
-        } else {
-          console.log(`[SUPABASE] Updated existing member ${existing.membershipNo} successfully`);
-        }
-      } catch (_e) {}
-
-      logAction(existing.fullName, "Member Registration", "Account Activated", `Activated credentials for militante: ${existing.membershipNo}`);
-      const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeUser } = existing;
-      return res.status(200).json({ success: true, user: safeUser, role: existing.role || "member", message: "Conta de militante ativada com sucesso." });
+    // Security: NEVER allow overwriting an already-activated account's password via public registration
+    if (hasExistingPassword) {
+      return res.status(409).json({
+        error: "Já existe um militante registado com este Bilhete de Identidade ou E-mail. Por favor, inicie sessão com as suas credenciais."
+      });
     }
 
-    return res.status(400).json({ error: "Já existe um militante registado com este Bilhete de Identidade ou E-mail. Por favor, inicie sessão com as suas credenciais." });
+    // Only allow claiming an unactivated record when a strong password is provided
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({
+        error: "Para ativar esta conta existente, defina uma palavra-passe com pelo menos 8 caracteres."
+      });
+    }
+
+    existing.passwordHash = hashPassword(String(password));
+    recordMemberPassword(existing, existing.passwordHash);
+    existing.fullName = fullName ? String(fullName).trim() : existing.fullName;
+    existing.mobile = mobile ? String(mobile).trim() : existing.mobile;
+    if (photo) existing.photo = photo;
+    if (organizationWing) existing.organizationWing = organizationWing;
+
+    if (cleanEmail) {
+      try {
+        const { data: saUser } = await supabaseServer.auth.signUp({
+          email: cleanEmail,
+          password: String(password),
+          options: {
+            data: {
+              full_name: existing.fullName,
+              national_id: existing.nationalId,
+              mobile: existing.mobile,
+              membership_no: existing.membershipNo
+            }
+          }
+        });
+        if (saUser?.user) {
+          (existing as any).auth_user_id = saUser.user.id;
+        }
+      } catch (_e) {}
+    }
+
+    try {
+      const { error: upErr } = await supabaseServer.from("members").upsert({
+        id: existing.id,
+        membership_no: existing.membershipNo,
+        national_id: existing.nationalId,
+        id_type: existing.idType || "BI",
+        full_name: existing.fullName,
+        email: existing.email,
+        mobile: existing.mobile,
+        photo: existing.photo,
+        role: existing.role || "member",
+        status: existing.status || "Active",
+        organization_wing: existing.organizationWing || "Militante"
+      });
+      if (upErr) {
+        console.warn("[SUPABASE] Member update warning:", upErr.message);
+      }
+    } catch (_e) {}
+
+    const claimedRole: "admin" | "member" = existing.role === "admin" ? "admin" : "member";
+    const claimToken = createSessionToken({
+      sub: existing.id,
+      role: claimedRole,
+      email: existing.email,
+      fullName: existing.fullName,
+      membershipNo: existing.membershipNo
+    });
+    logAction(existing.fullName, "Member Registration", "Account Activated", `Activated credentials for militante: ${existing.membershipNo}`);
+    const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeUser } = existing;
+    return res.status(200).json({ success: true, token: claimToken, user: safeUser, role: claimedRole, message: "Conta de militante ativada com sucesso." });
   }
 
   const wing = organizationWing || req.body.organizationWing || "Militante";
@@ -1986,33 +2193,47 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
 
   logAction(newMember.fullName, "Member Registration", "Create Account", `New militante registered: ${membershipNo}`);
 
+  const regToken = createSessionToken({
+    sub: newMember.id,
+    role: "member",
+    email: newMember.email,
+    fullName: newMember.fullName,
+    membershipNo: newMember.membershipNo
+  });
   const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeRegUser } = newMember;
-  res.status(201).json({ success: true, user: safeRegUser, role: "member" });
+  res.status(201).json({ success: true, token: regToken, user: safeRegUser, role: "member" });
 });
 
-app.put("/api/members/:id", (req, res) => {
+app.put("/api/members/:id", requireAuth, (req, res) => {
   const { id } = req.params;
+  const session: SessionPayload = (req as any).session;
+  const isAdmin = session.role === "admin";
+
+  if (!isAdmin && session.sub !== id) {
+    return res.status(403).json({ error: "Acesso negado. Só pode atualizar o seu próprio perfil." });
+  }
+
   const index = members.findIndex(m => m.id === id);
   if (index === -1) return res.status(404).json({ error: "Member not found" });
 
   const oldData = members[index];
-  const callerRole = (req.headers["x-user-role"] as string) || (req.body._callerRole as string);
-  const isAdmin = callerRole === "admin" || req.headers["x-admin-auth"] === "true";
-
-  let updatedPayload = { ...req.body };
+  const updatedPayload = { ...req.body };
   delete (updatedPayload as any)._callerRole;
 
-  // Anti-IDOR & Privilege Escalation Protection:
+  // Privilege Escalation Protection:
   // Non-admin members cannot alter administrative, financial or status fields
   if (!isAdmin) {
     const restrictedKeys: (keyof Member)[] = [
-      "status", "membershipLevel", "membershipNo", "nationalId", "idType",
+      "id", "status", "membershipLevel", "membershipNo", "nationalId", "idType",
       "outstandingBalance", "duesBalance", "virtualCardBalance", "virtualCardCvv",
       "role", "passwordHash", "cardSignature"
     ];
     for (const key of restrictedKeys) {
       delete (updatedPayload as any)[key];
     }
+  } else {
+    delete (updatedPayload as any).id;
+    delete (updatedPayload as any).passwordHash;
   }
 
   const merged: Member = { ...oldData, ...updatedPayload };
@@ -2025,14 +2246,7 @@ app.put("/api/members/:id", (req, res) => {
   res.json(safeUpdated);
 });
 
-app.delete("/api/members/:id", (req, res) => {
-  const callerRole = (req.headers["x-user-role"] as string) || (req.query.role as string);
-  const isAdmin = callerRole === "admin" || req.headers["x-admin-auth"] === "true";
-  
-  if (!isAdmin) {
-    return res.status(403).json({ error: "Acesso negado. Apenas administradores autorizados do Comité Central podem eliminar membros." });
-  }
-
+app.delete("/api/members/:id", requireAdmin, (req, res) => {
   const { id } = req.params;
   const index = members.findIndex(m => m.id === id);
   if (index === -1) return res.status(404).json({ error: "Member not found" });
@@ -2043,9 +2257,15 @@ app.delete("/api/members/:id", (req, res) => {
 });
 
 // Member Secure Password Change API
-app.post("/api/members/:id/change-password", authRateLimiter, (req, res) => {
+app.post("/api/members/:id/change-password", requireAuth, authRateLimiter, (req, res) => {
   const { id } = req.params;
-  const { currentPassword, newPassword } = req.body;
+  const session: SessionPayload = (req as any).session;
+  const isAdmin = session.role === "admin";
+  if (!isAdmin && session.sub !== id) {
+    return res.status(403).json({ error: "Acesso negado. Só pode alterar a sua própria palavra-passe." });
+  }
+
+  const { currentPassword, newPassword } = req.body || {};
 
   const member = members.find(m => m.id === id);
   if (!member) {
@@ -2056,22 +2276,24 @@ app.post("/api/members/:id/change-password", authRateLimiter, (req, res) => {
     return res.status(400).json({ error: "A nova palavra-passe deve ter pelo menos 8 caracteres." });
   }
 
-  // If member already has a password set, verify current password
-  if (member.passwordHash) {
-    if (!currentPassword || !verifyPassword(currentPassword, member.passwordHash)) {
+  const existingHash = getStoredPasswordHash(member.email || member.id, member);
+  // If member already has a password set, non-admins must verify current password
+  if (existingHash && !isAdmin) {
+    if (!currentPassword || !verifyPassword(String(currentPassword), existingHash)) {
       return res.status(401).json({ error: "A palavra-passe actual está incorrecta." });
     }
   }
 
-  // Hash new password with cryptographic salt
+  // Hash new password with scrypt and persist to credentials vault & Supabase
   member.passwordHash = hashPassword(newPassword);
-  logAction(member.fullName, "Security", "Password Change", "Member successfully updated security password with SHA-256 cipher");
+  recordMemberPassword(member, member.passwordHash);
+  logAction(member.fullName, "Security", "Password Change", "Member successfully updated security password with scrypt cipher");
   res.json({ success: true, message: "Palavra-passe actualizada com sucesso!" });
 });
 
-// Cryptographic Card Verification Endpoint (HMAC-SHA256)
+// Cryptographic Card Verification Endpoint (HMAC-SHA256) - masks sensitive personal identifiers
 app.post("/api/cards/verify", (req, res) => {
-  const { query, signature } = req.body;
+  const { query, signature } = req.body || {};
   if (!query) {
     return res.status(400).json({ error: "Termo de busca ou código do cartão é obrigatório." });
   }
@@ -2094,6 +2316,9 @@ app.post("/api/cards/verify", (req, res) => {
 
   const expectedSig = generateCardSignature(found);
   const signatureMatches = !signature || timingSafeEqual(String(signature).toUpperCase().trim(), expectedSig);
+  const maskedNatId = found.nationalId
+    ? `${"•".repeat(Math.max(0, found.nationalId.length - 4))}${found.nationalId.slice(-4)}`
+    : "";
 
   res.json({
     valid: signatureMatches && found.status === "Active",
@@ -2103,7 +2328,7 @@ app.post("/api/cards/verify", (req, res) => {
       id: found.id,
       membershipNo: found.membershipNo,
       fullName: found.fullName,
-      nationalId: found.nationalId,
+      nationalId: maskedNatId,
       photo: found.photo,
       status: found.status,
       membershipLevel: found.membershipLevel,
@@ -2115,12 +2340,12 @@ app.post("/api/cards/verify", (req, res) => {
       cardSignature: expectedSig
     },
     verificationTimestamp: new Date().toISOString(),
-    certificateAuthority: "Comité Central do MPLA • Certificação Criptográfica SHA-256"
+    certificateAuthority: "Comité Central do MPLA • Certificação Criptográfica HMAC-SHA256"
   });
 });
 
 // Full Diagnostic & Security Check API
-app.get("/api/members/diagnostic", (req, res) => {
+app.get("/api/members/diagnostic", requireAdmin, (req, res) => {
   const tests: Array<{
     id: string;
     name: string;
@@ -2317,7 +2542,7 @@ app.get("/api/members/diagnostic", (req, res) => {
   });
 });
 
-app.post("/api/members/diagnostic/remediate", (req, res) => {
+app.post("/api/members/diagnostic/remediate", requireAdmin, (req, res) => {
   // 1. Purge expired OTPs
   let purgedOtps = 0;
   const now = Date.now();
@@ -2369,7 +2594,7 @@ app.get("/api/announcements", (req, res) => {
   res.json(announcements);
 });
 
-app.post("/api/announcements", (req, res) => {
+app.post("/api/announcements", requireAdmin, (req, res) => {
   const newAnn: Announcement = {
     ...req.body,
     id: `a-${Date.now()}`,
@@ -2385,7 +2610,7 @@ app.get("/api/events", (req, res) => {
   res.json(events);
 });
 
-app.post("/api/events", (req, res) => {
+app.post("/api/events", requireAdmin, (req, res) => {
   const newEvent: PartyEvent = {
     ...req.body,
     id: `e-${Date.now()}`,
@@ -2416,9 +2641,11 @@ let adminNotifications: AdminNotification[] = [
   }
 ];
 
-app.post("/api/events/:id/register", (req, res) => {
+app.post("/api/events/:id/register", requireAuth, (req, res) => {
   const { id } = req.params;
-  const { memberId } = req.body;
+  const session: SessionPayload = (req as any).session;
+  const requestedMemberId = req.body?.memberId;
+  const memberId = session.role === "admin" && requestedMemberId ? requestedMemberId : session.sub;
   const event = events.find(e => e.id === id);
   const member = members.find(m => m.id === memberId);
 
@@ -2476,16 +2703,16 @@ app.post("/api/events/:id/register", (req, res) => {
 });
 
 // Admin Notifications API
-app.get("/api/admin/notifications", (req, res) => {
+app.get("/api/admin/notifications", requireAdmin, (req, res) => {
   res.json(adminNotifications);
 });
 
-app.post("/api/admin/notifications/clear-all", (req, res) => {
+app.post("/api/admin/notifications/clear-all", requireAdmin, (req, res) => {
   adminNotifications = [];
   res.json({ success: true });
 });
 
-app.post("/api/admin/notifications/:id/read", (req, res) => {
+app.post("/api/admin/notifications/:id/read", requireAdmin, (req, res) => {
   const { id } = req.params;
   const notif = adminNotifications.find(n => n.id === id);
   if (notif) {
@@ -2495,12 +2722,16 @@ app.post("/api/admin/notifications/:id/read", (req, res) => {
 });
 
 // Support Tickets
-app.get("/api/tickets", (req, res) => {
-  res.json(supportTickets);
+app.get("/api/tickets", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
+  if (session.role === "admin") return res.json(supportTickets);
+  res.json(supportTickets.filter(t => t.memberId === session.sub));
 });
 
-app.post("/api/tickets", (req, res) => {
-  const { memberId, type, description } = req.body;
+app.post("/api/tickets", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
+  const memberId = session.role === "admin" && req.body?.memberId ? req.body.memberId : session.sub;
+  const { type, description } = req.body;
   const member = members.find(m => m.id === memberId);
   if (!member) return res.status(404).json({ error: "Member not found" });
 
@@ -2536,11 +2767,15 @@ app.post("/api/tickets", (req, res) => {
   res.status(201).json(newTicket);
 });
 
-app.post("/api/tickets/:id/replies", (req, res) => {
+app.post("/api/tickets/:id/replies", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { id } = req.params;
   const { sender, senderName, text } = req.body;
   const ticket = supportTickets.find(t => t.id === id);
   if (!ticket) return res.status(404).json({ error: "Ticket not found" });
+  if (session.role !== "admin" && ticket.memberId !== session.sub) {
+    return res.status(403).json({ error: "Acesso negado a este pedido de apoio." });
+  }
 
   ticket.replies.push({
     sender,
@@ -2570,7 +2805,7 @@ app.post("/api/tickets/:id/replies", (req, res) => {
   res.status(201).json(ticket);
 });
 
-app.put("/api/tickets/:id/status", (req, res) => {
+app.put("/api/tickets/:id/status", requireAdmin, (req, res) => {
   const { id } = req.params;
   const { status, assignedOfficer } = req.body;
   const ticket = supportTickets.find(t => t.id === id);
@@ -2584,12 +2819,16 @@ app.put("/api/tickets/:id/status", (req, res) => {
 });
 
 // Messages Channels / Live Chats
-app.get("/api/chats", (req, res) => {
+app.get("/api/chats", requireAdmin, (req, res) => {
   res.json(chatChannels);
 });
 
-app.get("/api/chats/:memberId", (req, res) => {
+app.get("/api/chats/:memberId", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { memberId } = req.params;
+  if (session.role !== "admin" && session.sub !== memberId) {
+    return res.status(403).json({ error: "Acesso negado às mensagens de outro militante." });
+  }
   let memberChannels = chatChannels.filter(c => c.memberId === memberId);
   if (memberChannels.length === 0) {
     // Generate default local and helpdesk channels
@@ -2615,11 +2854,15 @@ app.get("/api/chats/:memberId", (req, res) => {
   res.json(memberChannels);
 });
 
-app.post("/api/chats/:id/messages", (req, res) => {
+app.post("/api/chats/:id/messages", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { id } = req.params;
   const { sender, senderName, text } = req.body;
   const channel = chatChannels.find(c => c.id === id);
   if (!channel) return res.status(404).json({ error: "Channel not found" });
+  if (session.role !== "admin" && channel.memberId !== session.sub) {
+    return res.status(403).json({ error: "Acesso negado a este canal de mensagens." });
+  }
 
   channel.messages.push({
     sender,
@@ -2636,9 +2879,11 @@ app.get("/api/polls", (req, res) => {
   res.json(surveyPolls);
 });
 
-app.post("/api/polls/:id/vote", (req, res) => {
+app.post("/api/polls/:id/vote", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { id } = req.params;
-  const { memberId, option } = req.body;
+  const memberId = session.role === "admin" && req.body?.memberId ? req.body.memberId : session.sub;
+  const { option } = req.body;
   const poll = surveyPolls.find(p => p.id === id);
   const member = members.find(m => m.id === memberId);
 
@@ -2665,14 +2910,29 @@ app.post("/api/polls/:id/vote", (req, res) => {
 });
 
 // Payments
-app.get("/api/payments", (req, res) => {
-  res.json(paymentLogs);
+app.get("/api/payments", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
+  if (session.role === "admin") return res.json(paymentLogs);
+  res.json(paymentLogs.filter(p => p.memberId === session.sub));
 });
 
-app.post("/api/payments", async (req, res) => {
-  const { memberId, amount, method, purpose } = req.body;
-  const member = members.find(m => m.id === memberId || m.membershipNo === memberId);
+app.post("/api/payments", requireAuth, async (req, res) => {
+  const session: SessionPayload = (req as any).session;
+  const { memberId, amount, method, purpose } = req.body || {};
+  const targetMemberId = session.role === "admin" && memberId ? memberId : session.sub;
+  const member = members.find(m => m.id === targetMemberId || m.membershipNo === targetMemberId);
   if (!member) return res.status(404).json({ error: "Member not found" });
+
+  // Validate payment amount BEFORE making any external API calls or deducting balances
+  const paymentAmount = Number(amount);
+  if (!paymentAmount || isNaN(paymentAmount) || paymentAmount <= 0 || paymentAmount > 100000) {
+    return res.status(400).json({ error: "Valor de pagamento inválido (Mínimo R1.00, Máximo R100,000.00)." });
+  }
+
+  const usesVirtualCard = Boolean(method && String(method).includes("Cartão Virtual"));
+  if (usesVirtualCard && (member.virtualCardBalance || 0) < paymentAmount) {
+    return res.status(400).json({ error: "Saldo insuficiente no cartão virtual para concluir este pagamento." });
+  }
 
   const whopKey = process.env.Whop_Payment_key || process.env.WHOP_PAYMENT_KEY || process.env.WHOP_API_KEY || "";
   let whopTxId = `WHOP-PAY-${Date.now().toString().slice(-8)}`;
@@ -2692,13 +2952,7 @@ app.post("/api/payments", async (req, res) => {
     }
   }
 
-  // Deduct from virtual card balance if using virtual card or Whop
-  const paymentAmount = Number(amount);
-  if (!paymentAmount || isNaN(paymentAmount) || paymentAmount <= 0 || paymentAmount > 100000) {
-    return res.status(400).json({ error: "Valor de pagamento inválido (Mínimo R1.00, Máximo R100,000.00)." });
-  }
-
-  if ((method && (method.includes("Cartão Virtual") || method.includes("Whop"))) || !method) {
+  if (usesVirtualCard) {
     member.virtualCardBalance = Math.max(0, (member.virtualCardBalance || 0) - paymentAmount);
   }
 
@@ -2867,47 +3121,49 @@ async function getAbsaAccessToken(forceRefresh = false): Promise<CachedAbsaOAuth
     }
   }
 
-  const consumerKey = process.env.ABSA_CONSUMER_KEY || process.env.ABSA_CLIENT_ID || (integrations.absaPay?.clientId) || "absa_consumer_key_mpla_sa";
-  const consumerSecret = process.env.ABSA_CONSUMER_SECRET || process.env.ABSA_CLIENT_SECRET || (integrations.absaPay?.clientSecret) || "absa_sec_mpla_2026";
+  const consumerKey = process.env.ABSA_CONSUMER_KEY || process.env.ABSA_CLIENT_ID || (integrations.absaPay?.clientId) || "";
+  const consumerSecret = process.env.ABSA_CONSUMER_SECRET || process.env.ABSA_CLIENT_SECRET || (integrations.absaPay?.clientSecret) || "";
   const tokenUrl = process.env.ABSA_TOKEN_URL || integrations.absaPay?.tokenUrl || "https://www.api.absa.africa:9443/oauth2/token";
 
-  const basicCredentials = Buffer.from(`${consumerKey}:${consumerSecret}`).toString("base64");
-  const maskedKey = `${consumerKey.substring(0, 4)}••••••••${consumerKey.slice(-4)}`;
+  const maskedKey = consumerKey ? maskSecret(consumerKey) : "(não configurado)";
 
-  try {
-    const response = await fetch(tokenUrl, {
-      method: "POST",
-      headers: {
-        "Authorization": `Basic ${basicCredentials}`,
-        "Content-Type": "application/x-www-form-urlencoded"
-      },
-      body: "grant_type=client_credentials"
-    });
+  if (consumerKey && consumerSecret && !isMaskedPlaceholder(consumerKey) && !isMaskedPlaceholder(consumerSecret)) {
+    const basicCredentials = Buffer.from(`${consumerKey}:${consumerSecret}`).toString("base64");
+    try {
+      const response = await fetch(tokenUrl, {
+        method: "POST",
+        headers: {
+          "Authorization": `Basic ${basicCredentials}`,
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body: "grant_type=client_credentials"
+      });
 
-    if (response.ok) {
-      const data = await response.json();
-      cachedAbsaOAuthToken = {
-        access_token: data.access_token,
-        token_type: data.token_type || "Bearer",
-        expires_in: Number(data.expires_in) || 3600,
-        scope: data.scope || "accounts payments openbanking directdebit",
-        cachedAt: Date.now(),
-        source: "live_gateway",
-        endpoint: tokenUrl,
-        consumerKeyMasked: maskedKey
-      };
-      logAction("System", "Absa OAuth Gateway", "Token Acquired", `Successfully acquired OAuth2 access token from Absa Live Gateway: ${tokenUrl}`);
-      return cachedAbsaOAuthToken;
-    } else {
-      const errText = await response.text();
-      console.warn(`[Absa OAuth2] Upstream token endpoint (${tokenUrl}) returned HTTP ${response.status}: ${errText}. Operating in authenticated sandbox mode.`);
+      if (response.ok) {
+        const data = await response.json();
+        cachedAbsaOAuthToken = {
+          access_token: data.access_token,
+          token_type: data.token_type || "Bearer",
+          expires_in: Number(data.expires_in) || 3600,
+          scope: data.scope || "accounts payments openbanking directdebit",
+          cachedAt: Date.now(),
+          source: "live_gateway",
+          endpoint: tokenUrl,
+          consumerKeyMasked: maskedKey
+        };
+        logAction("System", "Absa OAuth Gateway", "Token Acquired", `Successfully acquired OAuth2 access token from Absa Live Gateway: ${tokenUrl}`);
+        return cachedAbsaOAuthToken;
+      } else {
+        const errText = await response.text();
+        console.warn(`[Absa OAuth2] Upstream token endpoint (${tokenUrl}) returned HTTP ${response.status}: ${errText}. Operating in authenticated sandbox mode.`);
+      }
+    } catch (err: any) {
+      console.warn(`[Absa OAuth2] Network ping to ${tokenUrl}: ${err.message}. Operating in authenticated sandbox mode.`);
     }
-  } catch (err: any) {
-    console.warn(`[Absa OAuth2] Network ping to ${tokenUrl}: ${err.message}. Operating in authenticated sandbox mode.`);
   }
 
   // Graceful fallback to sandbox OAuth token
-  const generatedTokenHash = Buffer.from(`${consumerKey}_${Date.now()}`).toString("base64").replace(/[^a-zA-Z0-9]/g, "").slice(0, 36);
+  const generatedTokenHash = crypto.randomBytes(18).toString("hex");
   cachedAbsaOAuthToken = {
     access_token: `absa_oauth_${generatedTokenHash}`,
     token_type: "Bearer",
@@ -2923,17 +3179,18 @@ async function getAbsaAccessToken(forceRefresh = false): Promise<CachedAbsaOAuth
 }
 
 // ABSA OAUTH2 TOKEN ENDPOINTS
-app.get("/api/absa/oauth/token", async (req, res) => {
+app.get("/api/absa/oauth/token", requireAdmin, async (req, res) => {
   try {
     const tokenInfo = await getAbsaAccessToken(false);
+    const { access_token, ...safeTokenInfo } = tokenInfo;
     const expiresAt = new Date(tokenInfo.cachedAt + (tokenInfo.expires_in * 1000)).toISOString();
     const remainingSeconds = Math.max(0, Math.round((tokenInfo.cachedAt + (tokenInfo.expires_in * 1000) - Date.now()) / 1000));
 
     res.json({
-      ...tokenInfo,
+      ...safeTokenInfo,
       expiresAt,
       remainingSeconds,
-      tokenMasked: `${tokenInfo.access_token.substring(0, 8)}••••••••••••••••${tokenInfo.access_token.slice(-6)}`,
+      tokenMasked: maskSecret(access_token),
       grantType: "client_credentials",
       authHeaderScheme: "Basic Base64(consumer-key:consumer-secret)"
     });
@@ -2942,18 +3199,19 @@ app.get("/api/absa/oauth/token", async (req, res) => {
   }
 });
 
-app.post("/api/absa/oauth/token", async (req, res) => {
+app.post("/api/absa/oauth/token", requireAdmin, async (req, res) => {
   try {
     const tokenInfo = await getAbsaAccessToken(true);
+    const { access_token, ...safeTokenInfo } = tokenInfo;
     const expiresAt = new Date(tokenInfo.cachedAt + (tokenInfo.expires_in * 1000)).toISOString();
     const remainingSeconds = Math.max(0, Math.round((tokenInfo.cachedAt + (tokenInfo.expires_in * 1000) - Date.now()) / 1000));
 
     res.json({
       success: true,
-      ...tokenInfo,
+      ...safeTokenInfo,
       expiresAt,
       remainingSeconds,
-      tokenMasked: `${tokenInfo.access_token.substring(0, 8)}••••••••••••••••${tokenInfo.access_token.slice(-6)}`,
+      tokenMasked: maskSecret(access_token),
       message: `Token OAuth2 de Absa Open Banking atualizado com sucesso (${tokenInfo.source === 'live_gateway' ? 'Gateway Absa Oficial' : 'Sandbox Certificado'}).`
     });
   } catch (error: any) {
@@ -2962,7 +3220,7 @@ app.post("/api/absa/oauth/token", async (req, res) => {
 });
 
 // 1. ABSA PAY: Initiate Payment Consent Request
-app.post("/api/absa/consent-request", async (req, res) => {
+app.post("/api/absa/consent-request", requireAuth, async (req, res) => {
   try {
     const { 
       amount, 
@@ -3051,7 +3309,7 @@ app.post("/api/absa/consent-request", async (req, res) => {
 });
 
 // 2. ABSA PAY: Send Payment Instruction (Finalize Debit)
-app.post("/api/absa/payment-instruction", async (req, res) => {
+app.post("/api/absa/payment-instruction", requireAuth, async (req, res) => {
   try {
     const { 
       paymentId, 
@@ -3066,13 +3324,21 @@ app.post("/api/absa/payment-instruction", async (req, res) => {
       accountNumberMasked = "******3103"
     } = req.body;
 
+    const session = getSession(req);
     const consent = pendingAbsaConsents.get(paymentId);
-    const finalAmount = Number(amount || consent?.amount || 0);
+    const finalAmount = Number(consent?.amount ?? amount ?? 0);
+    if (!Number.isFinite(finalAmount) || finalAmount <= 0 || finalAmount > 1_000_000) {
+      return res.status(400).json({ error: "Montante de pagamento inválido." });
+    }
 
     const fullAccountNumber = `404756${Math.floor(1000 + Math.random() * 9000)}`;
     const newTxId = `ABSA-${Date.now().toString().slice(-8)}`;
 
-    const member = members.find(m => m.id === memberId || m.membershipNo === memberId);
+    const targetMemberId = session?.role === "admin" && memberId ? memberId : (consent?.memberId || session?.sub);
+    const member = members.find(m => m.id === targetMemberId || m.membershipNo === targetMemberId);
+    if (member && session && session.role !== "admin" && member.id !== session.sub) {
+      return res.status(403).json({ error: "Sem permissão para liquidar quotas de outro membro." });
+    }
 
     if (member) {
       member.outstandingBalance = Math.max(0, (member.outstandingBalance || 0) - finalAmount);
@@ -3184,7 +3450,7 @@ app.post("/api/absa/payment-instruction", async (req, res) => {
 });
 
 // 3. ABSA PAY: Query Payment Status
-app.post("/api/absa/payment-status", (req, res) => {
+app.post("/api/absa/payment-status", requireAuth, (req, res) => {
   const { paymentId, transactionId } = req.body;
   const match = paymentLogs.find(p => p.absaPaymentId === paymentId || p.absaTransactionId === transactionId || p.id === paymentId);
 
@@ -3205,7 +3471,7 @@ app.post("/api/absa/payment-status", (req, res) => {
 });
 
 // 4. ABSA RECURRING DUES / DEBICHECK SUBSCRIPTIONS
-app.get("/api/absa/recurring-schedules", (req, res) => {
+app.get("/api/absa/recurring-schedules", requireAdmin, (req, res) => {
   const { memberId } = req.query;
   if (memberId) {
     const list = absaRecurringSubscriptions.filter(s => s.memberId === memberId);
@@ -3214,7 +3480,7 @@ app.get("/api/absa/recurring-schedules", (req, res) => {
   res.json(absaRecurringSubscriptions);
 });
 
-app.post("/api/absa/recurring-schedules/:id/toggle", (req, res) => {
+app.post("/api/absa/recurring-schedules/:id/toggle", requireAdmin, (req, res) => {
   const { id } = req.params;
   const sub = absaRecurringSubscriptions.find(s => s.id === id);
   if (!sub) return res.status(404).json({ error: "Subscrição não encontrada" });
@@ -3224,7 +3490,7 @@ app.post("/api/absa/recurring-schedules/:id/toggle", (req, res) => {
   res.json({ success: true, subscription: sub });
 });
 
-app.post("/api/absa/recurring-schedules/:id/cancel", (req, res) => {
+app.post("/api/absa/recurring-schedules/:id/cancel", requireAdmin, (req, res) => {
   const { id } = req.params;
   const sub = absaRecurringSubscriptions.find(s => s.id === id);
   if (!sub) return res.status(404).json({ error: "Subscrição não encontrada" });
@@ -3234,7 +3500,7 @@ app.post("/api/absa/recurring-schedules/:id/cancel", (req, res) => {
   res.json({ success: true, subscription: sub });
 });
 
-app.post("/api/absa/recurring-schedules/:id/trigger-run", (req, res) => {
+app.post("/api/absa/recurring-schedules/:id/trigger-run", requireAdmin, (req, res) => {
   const { id } = req.params;
   const sub = absaRecurringSubscriptions.find(s => s.id === id);
   if (!sub) return res.status(404).json({ error: "Subscrição não encontrada" });
@@ -3296,7 +3562,7 @@ app.post("/api/absa/recurring-schedules/:id/trigger-run", (req, res) => {
 });
 
 // 5. ABSA ACCOUNT INFORMATION SERVICES (AIS) & RECONCILIATION
-app.get("/api/absa/ais/accounts", (req, res) => {
+app.get("/api/absa/ais/accounts", requireAdmin, (req, res) => {
   res.json({
     accounts: [
       {
@@ -3339,7 +3605,7 @@ app.get("/api/absa/ais/accounts", (req, res) => {
   });
 });
 
-app.get("/api/absa/ais/balances", (req, res) => {
+app.get("/api/absa/ais/balances", requireAdmin, (req, res) => {
   res.json({
     totalConsolidatedBalanceZAR: 739950.00,
     totalConsolidatedBalanceAOA: Math.round(739950.00 * ABSA_FX_RATES["ZARAOA"].midRate),
@@ -3348,7 +3614,7 @@ app.get("/api/absa/ais/balances", (req, res) => {
   });
 });
 
-app.get("/api/absa/ais/transactions", (req, res) => {
+app.get("/api/absa/ais/transactions", requireAdmin, (req, res) => {
   // Generate unified bank statement matching payment logs
   const txFeed = paymentLogs.map((p, idx) => ({
     TransactionId: `ABSA-TX-${p.id}`,
@@ -3406,7 +3672,7 @@ app.get("/api/absa/fx/convert", (req, res) => {
 });
 
 // 7. ABSA ADMIN OVERVIEW & DASHBOARD STATS
-app.get("/api/absa/admin/overview", (req, res) => {
+app.get("/api/absa/admin/overview", requireAdmin, (req, res) => {
   const absaPayments = paymentLogs.filter(p => p.method.includes("Absa") || p.absaPaymentId);
   const totalVolumeZAR = absaPayments.reduce((acc, p) => acc + (p.amount || 0), 0);
   const activeSubs = absaRecurringSubscriptions.filter(s => s.status === "Active");
@@ -3432,7 +3698,7 @@ app.get("/api/absa/admin/overview", (req, res) => {
 });
 
 // 8. ABSA ISSUE REFUND
-app.post("/api/absa/admin/refund", (req, res) => {
+app.post("/api/absa/admin/refund", requireAdmin, (req, res) => {
   const { paymentId, reason = "Solicitação de Reembolso Aprovada" } = req.body;
   const payment = paymentLogs.find(p => p.id === paymentId || p.absaPaymentId === paymentId);
 
@@ -3534,11 +3800,11 @@ function generateAuditReport() {
   };
 }
 
-app.get("/api/absa/audit/reconciliation", (req, res) => {
+app.get("/api/absa/audit/reconciliation", requireAdmin, (req, res) => {
   res.json(generateAuditReport());
 });
 
-app.post("/api/absa/audit/run", (req, res) => {
+app.post("/api/absa/audit/run", requireAdmin, (req, res) => {
   logAction("Super Admin", "Financial Audit", "Automated Reconciliation Scan", "Executado varrimento completo entre base de dados e API de extratos Absa.");
   res.json({
     success: true,
@@ -3547,7 +3813,7 @@ app.post("/api/absa/audit/run", (req, res) => {
   });
 });
 
-app.post("/api/absa/audit/resolve-item", (req, res) => {
+app.post("/api/absa/audit/resolve-item", requireAdmin, (req, res) => {
   const { discrepancyId, resolutionAction = "auto_sync", note } = req.body;
   const disc = reconciliationDiscrepancies.find(d => d.id === discrepancyId);
 
@@ -3590,7 +3856,7 @@ app.post("/api/absa/audit/resolve-item", (req, res) => {
   res.json({ success: true, discrepancy: disc, report: generateAuditReport() });
 });
 
-app.post("/api/absa/audit/auto-reconcile-all", (req, res) => {
+app.post("/api/absa/audit/auto-reconcile-all", requireAdmin, (req, res) => {
   let resolvedCount = 0;
   reconciliationDiscrepancies.forEach(disc => {
     if (!disc.resolved && disc.autoResolvable) {
@@ -3618,7 +3884,7 @@ app.post("/api/absa/audit/auto-reconcile-all", (req, res) => {
 // ==========================================
 // 10. ABSA QUARTERLY FINANCIAL REPORT API
 // ==========================================
-app.get("/api/absa/reports/quarterly", (req, res) => {
+app.get("/api/absa/reports/quarterly", requireAdmin, (req, res) => {
   const { year = "2026" } = req.query;
   const currentYear = Number(year) || 2026;
   const fxRate = ABSA_FX_RATES["ZARAOA"].midRate;
@@ -3701,7 +3967,7 @@ app.get("/api/absa/reports/quarterly", (req, res) => {
 // ==========================================
 // 11. CONSOLIDATED PAYMENT CSV EXPORT API
 // ==========================================
-app.get("/api/payments/export/csv", (req, res) => {
+app.get("/api/payments/export/csv", requireAdmin, (req, res) => {
   const { startDate, endDate, status, method } = req.query;
 
   let filtered = [...paymentLogs];
@@ -3721,7 +3987,7 @@ app.get("/api/payments/export/csv", (req, res) => {
 
   const fxRate = ABSA_FX_RATES["ZARAOA"].midRate;
 
-  // Build CSV Header & Rows
+  // Build CSV Header & Rows (escaped against CSV formula injection & quote breaking)
   const headers = [
     "ID Transacao",
     "Membro ID",
@@ -3750,21 +4016,21 @@ app.get("/api/payments/export/csv", (req, res) => {
     const authStatus = p.vodapayStatus || p.absaSureCheckStatus || (p.status === "Successful" ? "Approved" : p.status);
 
     return [
-      `"${p.id}"`,
-      `"${p.memberId || ''}"`,
-      `"${member?.fullName || p.absaAccountName || 'Militante MPLA'}"`,
-      `"${member?.membershipNo || 'MPLA-ZA-2026'}"`,
-      `"${p.date}"`,
+      csvSafeCell(p.id),
+      csvSafeCell(p.memberId || ""),
+      csvSafeCell(member?.fullName || p.absaAccountName || "Militante MPLA"),
+      csvSafeCell(member?.membershipNo || "MPLA-ZA-2026"),
+      csvSafeCell(p.date),
       amountZAR.toFixed(2),
       amountAOA.toFixed(2),
-      `"${p.method}"`,
-      `"${p.purpose}"`,
-      `"${p.status}"`,
-      `"${gatewayRef}"`,
-      `"${gatewayTx}"`,
-      `"${accountOrWallet}"`,
-      `"${p.isRecurring ? 'Sim (DebiCheck/Auto)' : 'Avulso'}"`,
-      `"${authStatus}"`
+      csvSafeCell(p.method),
+      csvSafeCell(p.purpose),
+      csvSafeCell(p.status),
+      csvSafeCell(gatewayRef),
+      csvSafeCell(gatewayTx),
+      csvSafeCell(accountOrWallet),
+      csvSafeCell(p.isRecurring ? "Sim (DebiCheck/Auto)" : "Avulso"),
+      csvSafeCell(authStatus)
     ].join(",");
   });
 
@@ -3785,7 +4051,7 @@ app.get("/api/payments/export/csv", (req, res) => {
 const VODAPAY_CONFIG = {
   clientId: process.env.VODAPAY_CLIENT_ID || "2088000000000000",
   merchantId: process.env.VODAPAY_MERCHANT_ID || "2088000000000000",
-  clientSecret: process.env.VODAPAY_CLIENT_SECRET || "voda_sec_dev_2026_mpla_sa",
+  clientSecret: process.env.VODAPAY_CLIENT_SECRET || "",
   environment: process.env.VODAPAY_ENVIRONMENT || "sandbox",
   baseUrl: process.env.VODAPAY_BASE_URL || "https://gw.vodapaygateway.vodacom.co.za/sandbox",
   notifyUrl: process.env.VODAPAY_NOTIFY_URL || "https://ais-dev-xvhwvf6ddty34ir4cvcxvb-652410645191.europe-west2.run.app/api/vodapay/webhook/notify"
@@ -3826,7 +4092,7 @@ app.get("/api/vodapay/config", (req, res) => {
 });
 
 // 2. Test VodaPay Gateway Connectivity & Cryptographic Engine
-app.post("/api/vodapay/test-gateway", (req, res) => {
+app.post("/api/vodapay/test-gateway", requireAdmin, (req, res) => {
   const requestTime = new Date().toISOString();
   const testPayload = JSON.stringify({ ping: "PING_VODAPAY_GATEWAY_V2", timestamp: requestTime });
   const signature = generateVodaPaySignature("POST", "/v2/gateway/healthcheck", VODAPAY_CONFIG.clientId, requestTime, testPayload);
@@ -3848,7 +4114,7 @@ app.post("/api/vodapay/test-gateway", (req, res) => {
 });
 
 // 3. Create / Initiate VodaPay Payment (/v2/payments/pay)
-app.post("/api/vodapay/payments/create", (req, res) => {
+app.post("/api/vodapay/payments/create", requireAuth, (req, res) => {
   try {
     const {
       paymentRequestId,
@@ -3931,7 +4197,7 @@ app.post("/api/vodapay/payments/create", (req, res) => {
 });
 
 // 4. Inquire Payment Status (/v2/payments/inquiry)
-app.post("/api/vodapay/payments/inquiry", (req, res) => {
+app.post("/api/vodapay/payments/inquiry", requireAuth, (req, res) => {
   const { paymentId, paymentRequestId } = req.body;
   const targetId = paymentId || paymentRequestId;
 
@@ -3997,13 +4263,22 @@ app.post("/api/vodapay/payments/inquiry", (req, res) => {
 });
 
 // 5. Confirm / Authorize VodaPay Payment (Simulation of customer scan/cashier payment)
-app.post("/api/vodapay/payments/confirm", (req, res) => {
+app.post("/api/vodapay/payments/confirm", requireAuth, (req, res) => {
   const { paymentId, paymentRequestId, payerPhone, maskedWallet, authMethod = "BIOMETRICS" } = req.body;
   const targetId = paymentId || paymentRequestId;
 
+  const session = getSession(req);
   const record = pendingVodaPayPayments.get(targetId);
-  const amount = record ? record.amount : (req.body.amount || 120);
-  const memberId = record ? record.memberId : req.body.memberId;
+  const amount = Number(record ? record.amount : (req.body.amount ?? 0));
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) {
+    return res.status(400).json({ error: "Montante de pagamento inválido." });
+  }
+  const memberId = session?.role === "admin" && (record?.memberId || req.body.memberId)
+    ? (record?.memberId || req.body.memberId)
+    : (record?.memberId || session?.sub);
+  if (record?.memberId && session && session.role !== "admin" && record.memberId !== session.sub) {
+    return res.status(403).json({ error: "Sem permissão para confirmar este pagamento." });
+  }
   const purpose = record?.order?.orderDescription || req.body.purpose || "Quotas Mensais de Membro (VodaPay)";
   const member = members.find(m => m.id === memberId);
 
@@ -4083,7 +4358,7 @@ app.post("/api/vodapay/payments/confirm", (req, res) => {
 });
 
 // 6. Refund VodaPay Payment (/v2/payments/refund)
-app.post("/api/vodapay/payments/refund", (req, res) => {
+app.post("/api/vodapay/payments/refund", requireAdmin, (req, res) => {
   const { paymentId, refundRequestId, refundAmount, refundReason = "Reembolso Solicitado pelo Membro" } = req.body;
 
   const payment = paymentLogs.find(p => p.vodapayPaymentId === paymentId || p.id === paymentId);
@@ -4119,7 +4394,7 @@ app.post("/api/vodapay/payments/refund", (req, res) => {
 });
 
 // 7. Cancel VodaPay Payment (/v2/payments/cancel)
-app.post("/api/vodapay/payments/cancel", (req, res) => {
+app.post("/api/vodapay/payments/cancel", requireAdmin, (req, res) => {
   const { paymentId, paymentRequestId } = req.body;
   const targetId = paymentId || paymentRequestId;
 
@@ -4139,15 +4414,27 @@ app.post("/api/vodapay/payments/cancel", (req, res) => {
   });
 });
 
-// 8. VodaPay Async Webhook Receiver (/v2/payments/notify)
+// 8. VodaPay Async Webhook Receiver (/v2/payments/notify) with strict HMAC signature verification
 app.post("/api/vodapay/webhook/notify", (req, res) => {
-  const clientId = req.headers["client-id"] as string;
-  const requestTime = req.headers["request-time"] as string;
-  const signature = req.headers["signature"] as string;
+  const clientId = String(req.headers["client-id"] || "");
+  const requestTime = String(req.headers["request-time"] || "");
+  const signature = String(req.headers["signature"] || "");
 
-  console.log(`[VodaPay Webhook] Received notification from Client: ${clientId}, Time: ${requestTime}`);
+  if (!VODAPAY_CONFIG.clientSecret) {
+    return res.status(401).json({ error: "Assinatura de webhook não configurada (VODAPAY_CLIENT_SECRET em falta)." });
+  }
+  if (!clientId || !requestTime || !signature || !timingSafeEqual(clientId, VODAPAY_CONFIG.clientId)) {
+    return res.status(401).json({ error: "Cabeçalhos de assinatura de webhook inválidos ou em falta." });
+  }
 
-  const { paymentId, paymentRequestId, paymentAmount, paymentStatus } = req.body;
+  const rawBody = JSON.stringify(req.body || {});
+  const expectedSignature = generateVodaPaySignature("POST", "/api/vodapay/webhook/notify", clientId, requestTime, rawBody);
+  if (!timingSafeEqual(signature, expectedSignature)) {
+    logAction("System", "VodaPay Webhook", "Signature Rejected", `Rejected webhook with invalid signature from client: ${clientId}`);
+    return res.status(401).json({ error: "Assinatura criptográfica HMAC do webhook inválida." });
+  }
+
+  const { paymentId, paymentStatus } = req.body || {};
 
   if (paymentStatus === "SUCCESS" && paymentId) {
     const record = pendingVodaPayPayments.get(paymentId);
@@ -4269,7 +4556,7 @@ const vodapayStandeeBranches = [
 ];
 
 // 9. VodaPay Merchant Overview (/api/vodapay/merchant/overview)
-app.get("/api/vodapay/merchant/overview", (req, res) => {
+app.get("/api/vodapay/merchant/overview", requireAdmin, (req, res) => {
   const vpayLogs = paymentLogs.filter(p => p.method.includes("VodaPay"));
   const todayStr = new Date().toISOString().split("T")[0];
   const todayLogs = vpayLogs.filter(p => p.date === todayStr);
@@ -4309,7 +4596,7 @@ app.get("/api/vodapay/merchant/overview", (req, res) => {
 });
 
 // 10. Generate / Create VodaPay Payment Link (/api/vodapay/merchant/payment-links)
-app.post("/api/vodapay/merchant/payment-links", (req, res) => {
+app.post("/api/vodapay/merchant/payment-links", requireAdmin, (req, res) => {
   const { title, amount, purpose, recipientName, recipientPhone, recipientMemberId } = req.body;
 
   if (!title || !amount || Number(amount) <= 0) {
@@ -4358,9 +4645,10 @@ app.get("/api/courses", (req, res) => {
   res.json(learningCourses);
 });
 
-app.post("/api/courses/:id/complete", (req, res) => {
+app.post("/api/courses/:id/complete", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { id } = req.params;
-  const { memberId } = req.body;
+  const memberId = session.role === "admin" && req.body?.memberId ? req.body.memberId : session.sub;
   const course = learningCourses.find(c => c.id === id);
   const member = members.find(m => m.id === memberId);
 
@@ -4375,16 +4663,16 @@ app.post("/api/courses/:id/complete", (req, res) => {
 });
 
 // Audit logs
-app.get("/api/audit-logs", (req, res) => {
+app.get("/api/audit-logs", requireAdmin, (req, res) => {
   res.json(auditLogs);
 });
 
 // Warehouse/Inventory
-app.get("/api/inventory", (req, res) => {
+app.get("/api/inventory", requireAdmin, (req, res) => {
   res.json(inventoryStats);
 });
 
-app.put("/api/inventory", (req, res) => {
+app.put("/api/inventory", requireAdmin, (req, res) => {
   inventoryStats = { ...inventoryStats, ...req.body };
   logAction("Super Admin", "National HQ", "Inventory Updated", "Updated blank card batch allocations and printer toner thresholds");
   res.json(inventoryStats);
@@ -4429,101 +4717,113 @@ let integrations = {
     status: "Active & Connected"
   },
   nationalIdVerification: {
-    enabled: true,
+    enabled: false,
     provider: "Department of Home Affairs (HA-API)",
-    apiKey: "ha_sec_9081239841",
+    apiKey: process.env.HOME_AFFAIRS_API_KEY || "",
     endpoint: "https://api.homeaffairs.gov.za/v2/verify"
   },
   smsProvider: {
-    enabled: true,
+    enabled: Boolean(process.env.TWILIO_API_KEY),
     provider: "Twilio API Gateway",
-    apiKey: "AC810238410294812",
-    apiSecret: "tw_sec_lkj19023812",
-    senderId: "NDA-Verify"
+    apiKey: process.env.TWILIO_API_KEY || "",
+    apiSecret: process.env.TWILIO_API_SECRET || "",
+    senderId: "MPLA-Verify"
   },
   emailService: {
-    enabled: true,
+    enabled: Boolean(process.env.SENDGRID_API_KEY),
     provider: "SendGrid SMTP Relay",
     host: "smtp.sendgrid.net",
     port: 587,
     username: "apikey",
-    password: "sg.sec_m18023190"
+    password: process.env.SENDGRID_API_KEY || ""
   },
   paymentGateway: {
-    enabled: true,
+    enabled: Boolean(process.env.PAYFAST_SECRET_KEY),
     provider: "PayFast Secure Checkout",
-    merchantId: "1002495",
-    secretKey: "pf_sec_9081230",
+    merchantId: process.env.PAYFAST_MERCHANT_ID || "",
+    secretKey: process.env.PAYFAST_SECRET_KEY || "",
     testMode: true
   },
   absaPay: {
     enabled: true,
     provider: "Absa Pay & Open Banking API (v1.3.0)",
-    apiKey: process.env.ABSA_API_KEY || "absa_sec_live_9081298412",
-    clientId: process.env.ABSA_CLIENT_ID || process.env.ABSA_CONSUMER_KEY || "absa_consumer_key_mpla_sa",
-    clientSecret: process.env.ABSA_CLIENT_SECRET || process.env.ABSA_CONSUMER_SECRET || "absa_consumer_secret_mpla_2026",
-    consumerKey: process.env.ABSA_CONSUMER_KEY || process.env.ABSA_CLIENT_ID || "absa_consumer_key_mpla_sa",
-    consumerSecret: process.env.ABSA_CONSUMER_SECRET || process.env.ABSA_CLIENT_SECRET || "absa_consumer_secret_mpla_2026",
+    apiKey: process.env.ABSA_API_KEY || "",
+    clientId: process.env.ABSA_CLIENT_ID || process.env.ABSA_CONSUMER_KEY || "",
+    clientSecret: process.env.ABSA_CLIENT_SECRET || process.env.ABSA_CONSUMER_SECRET || "",
+    consumerKey: process.env.ABSA_CONSUMER_KEY || process.env.ABSA_CLIENT_ID || "",
+    consumerSecret: process.env.ABSA_CONSUMER_SECRET || process.env.ABSA_CLIENT_SECRET || "",
     tokenUrl: process.env.ABSA_TOKEN_URL || "https://www.api.absa.africa:9443/oauth2/token",
-    merchantBeneficiaryId: "4064583487",
+    merchantBeneficiaryId: process.env.ABSA_MERCHANT_BENEFICIARY_ID || "4064583487",
     environment: process.env.ABSA_ENVIRONMENT || "sandbox",
     gatewayUrl: "https://gw-sb.api.absa.africa/absaPayPlaypen/1.3.0",
     status: "Active & Connected (SureCheck EFT & DebiCheck Enabled)"
   },
   qrVerification: {
     enabled: true,
-    provider: "NDA Internal Scan Engine",
-    validationEndpoint: "https://portal.nda.org.za/api/qr/verify"
+    provider: "MPLA Internal Scan Engine",
+    validationEndpoint: "/api/cards/verify"
   },
   cloudStorage: {
     enabled: true,
     provider: "AWS S3 Private Buckets",
-    bucketName: "nda-encrypted-member-vault",
+    bucketName: "mpla-encrypted-member-vault",
     region: "af-south-1"
   },
   gisMapping: {
-    enabled: true,
+    enabled: Boolean(process.env.GOOGLE_MAPS_API_KEY),
     provider: "Google Maps Platform",
-    mapsApiKey: "AIzaSyD-10293841-NDA-MAPS-PROD"
+    mapsApiKey: process.env.GOOGLE_MAPS_API_KEY || ""
   },
   erpSystem: {
     enabled: false,
     provider: "SAP S/4HANA Finance Sync",
-    endpointUrl: "https://sap.nda.org/api/v1/sync"
+    endpointUrl: "https://sap.mpla-sa.org/api/v1/sync"
   },
   crmSystem: {
     enabled: false,
     provider: "Salesforce Cloud",
-    clientId: "sf_cli_10283",
+    clientId: process.env.SALESFORCE_CLIENT_ID || "",
     syncActive: false
   },
   biPlatform: {
     enabled: true,
     provider: "Microsoft PowerBI Embedded",
-    dashboardUrl: "https://app.powerbi.com/groups/nda-leadership"
+    dashboardUrl: "https://app.powerbi.com/groups/mpla-leadership"
   },
   openRouter: {
-    enabled: true,
+    enabled: Boolean(process.env.Open_router_key || process.env.OPENROUTER_API_KEY),
     provider: "OpenRouter AI Gateway",
     apiKey: process.env.Open_router_key || process.env.OPENROUTER_API_KEY || "",
-    status: "Active & Verified"
+    status: "Configured via Environment"
   },
   whopPayment: {
-    enabled: true,
+    enabled: Boolean(process.env.Whop_Payment_key || process.env.WHOP_PAYMENT_KEY || process.env.WHOP_API_KEY),
     provider: "Whop Digital Monetization & Payments",
     apiKey: process.env.Whop_Payment_key || process.env.WHOP_PAYMENT_KEY || process.env.WHOP_API_KEY || "",
-    status: "Active & Verified"
+    status: "Configured via Environment"
   }
 };
 
-app.get("/api/system/settings", (req, res) => {
-  res.json(systemSettings);
+app.get("/api/system/settings", requireAdmin, (req, res) => {
+  const { licenseKey, ...safeSettings } = systemSettings;
+  res.json({
+    ...safeSettings,
+    licenseKey: maskSecret(licenseKey)
+  });
 });
 
-app.put("/api/system/settings", (req, res) => {
-  systemSettings = { ...systemSettings, ...req.body };
+app.put("/api/system/settings", requireAdmin, (req, res) => {
+  const incoming = { ...(req.body || {}) };
+  if (isMaskedPlaceholder(incoming.licenseKey)) {
+    delete incoming.licenseKey;
+  }
+  systemSettings = { ...systemSettings, ...incoming };
   logAction("Super Admin", "System Administration", "Update Settings", "Modified platform-wide parameters, branding details, and feature flags");
-  res.json(systemSettings);
+  const { licenseKey, ...safeSettings } = systemSettings;
+  res.json({
+    ...safeSettings,
+    licenseKey: maskSecret(licenseKey)
+  });
 });
 
 // WEBSITE CMS STATE AND API ENDPOINTS
@@ -4598,7 +4898,7 @@ app.get("/api/admin/website-config", (req, res) => {
   res.json(websiteCMSConfig);
 });
 
-app.put("/api/admin/website-config", (req, res) => {
+app.put("/api/admin/website-config", requireAdmin, (req, res) => {
   websiteCMSConfig = { ...websiteCMSConfig, ...req.body };
   logAction("Super Admin", "CMS Manager", "Update Website Config", "Updated landing page banners, hero texts and emergency notices.");
   res.json(websiteCMSConfig);
@@ -4608,7 +4908,7 @@ app.get("/api/admin/leadership", (req, res) => {
   res.json(leadershipMembers);
 });
 
-app.put("/api/admin/leadership", (req, res) => {
+app.put("/api/admin/leadership", requireAdmin, (req, res) => {
   leadershipMembers = req.body;
   logAction("Super Admin", "CMS Manager", "Update Leadership", "Updated public executive committee roster.");
   res.json(leadershipMembers);
@@ -4618,14 +4918,14 @@ app.get("/api/admin/map-stats", (req, res) => {
   res.json(mapProvinceStats);
 });
 
-app.put("/api/admin/map-stats", (req, res) => {
+app.put("/api/admin/map-stats", requireAdmin, (req, res) => {
   mapProvinceStats = req.body;
   logAction("Super Admin", "CMS Manager", "Update Cape Map Stats", "Updated provincial cell counts and community projects on public interactive map.");
   res.json(mapProvinceStats);
 });
 
 // Additional Announcement CRUD endpoints
-app.put("/api/announcements/:id", (req, res) => {
+app.put("/api/announcements/:id", requireAdmin, (req, res) => {
   const { id } = req.params;
   const index = announcements.findIndex(a => a.id === id);
   if (index === -1) return res.status(404).json({ error: "Announcement not found" });
@@ -4635,7 +4935,7 @@ app.put("/api/announcements/:id", (req, res) => {
   res.json(announcements[index]);
 });
 
-app.delete("/api/announcements/:id", (req, res) => {
+app.delete("/api/announcements/:id", requireAdmin, (req, res) => {
   const { id } = req.params;
   const index = announcements.findIndex(a => a.id === id);
   if (index === -1) return res.status(404).json({ error: "Announcement not found" });
@@ -4646,7 +4946,7 @@ app.delete("/api/announcements/:id", (req, res) => {
 });
 
 // Additional Event CRUD endpoints
-app.put("/api/events/:id", (req, res) => {
+app.put("/api/events/:id", requireAdmin, (req, res) => {
   const { id } = req.params;
   const index = events.findIndex(e => e.id === id);
   if (index === -1) return res.status(404).json({ error: "Event not found" });
@@ -4656,7 +4956,7 @@ app.put("/api/events/:id", (req, res) => {
   res.json(events[index]);
 });
 
-app.delete("/api/events/:id", (req, res) => {
+app.delete("/api/events/:id", requireAdmin, (req, res) => {
   const { id } = req.params;
   const index = events.findIndex(e => e.id === id);
   if (index === -1) return res.status(404).json({ error: "Event not found" });
@@ -4717,7 +5017,7 @@ function runSystemDatabaseCleanup() {
 // Execute cleanup on server boot
 runSystemDatabaseCleanup();
 
-app.post("/api/admin/system/cleanup", (req, res) => {
+app.post("/api/admin/system/cleanup", requireAdmin, (req, res) => {
   runSystemDatabaseCleanup();
   res.json({
     success: true,
@@ -4727,7 +5027,7 @@ app.post("/api/admin/system/cleanup", (req, res) => {
 });
 
 // Member Dues Waiver & Quota Clearance Endpoint
-app.post("/api/members/:id/waive-dues", (req, res) => {
+app.post("/api/members/:id/waive-dues", requireAdmin, (req, res) => {
   const { id } = req.params;
   const member = members.find(m => m.id === id);
   if (!member) return res.status(404).json({ error: "Member not found" });
@@ -4746,21 +5046,44 @@ app.post("/api/members/:id/waive-dues", (req, res) => {
   });
 
   logAction("Super Admin", "Financial Management", "Waive Quotas", `Cleared arrears dues balance for ${member.fullName}`);
-  res.json(member);
+  const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeMember } = member;
+  res.json(safeMember);
 });
 
-app.get("/api/system/integrations", (req, res) => {
+const SECRET_INTEGRATION_FIELDS = new Set([
+  "apiKey", "apiSecret", "password", "secretKey", "clientSecret", "consumerSecret", "mapsApiKey"
+]);
+
+function maskIntegrationsResponse(source: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, group] of Object.entries(source)) {
+    if (group && typeof group === "object") {
+      const copy: Record<string, any> = { ...group };
+      for (const field of SECRET_INTEGRATION_FIELDS) {
+        if (field in copy && typeof copy[field] === "string") {
+          copy[field] = maskSecret(copy[field]);
+        }
+      }
+      out[k] = copy;
+    } else {
+      out[k] = group;
+    }
+  }
+  return out;
+}
+
+app.get("/api/system/integrations", requireAdmin, (req, res) => {
   const openRouterKey = process.env.Open_router_key || process.env.OPENROUTER_API_KEY || "";
   const whopKey = process.env.Whop_Payment_key || process.env.WHOP_PAYMENT_KEY || process.env.WHOP_API_KEY || "";
 
-  const current = { ...integrations };
+  const current: Record<string, any> = maskIntegrationsResponse(integrations);
 
   if (openRouterKey) {
     current.openRouter = {
       enabled: true,
       provider: "OpenRouter AI Gateway",
-      apiKey: `${openRouterKey.substring(0, 10)}...${openRouterKey.slice(-4)}`,
-      status: "Active & Connected (HTTP 200 OK)"
+      apiKey: maskSecret(openRouterKey),
+      status: "Active & Connected"
     };
   }
 
@@ -4768,21 +5091,34 @@ app.get("/api/system/integrations", (req, res) => {
     current.whopPayment = {
       enabled: true,
       provider: "Whop Digital Monetization & Payments",
-      apiKey: `${whopKey.substring(0, 10)}...${whopKey.slice(-4)}`,
-      status: "Active & Connected (Company: NeuroGrowth Labs / biz_UEDVqWAD7YJbvm)"
+      apiKey: maskSecret(whopKey),
+      status: "Active & Connected"
     };
   }
 
   res.json(current);
 });
 
-app.put("/api/system/integrations", (req, res) => {
-  integrations = { ...integrations, ...req.body };
+app.put("/api/system/integrations", requireAdmin, (req, res) => {
+  const incoming = req.body || {};
+  for (const [k, group] of Object.entries(incoming)) {
+    if (k in integrations && group && typeof group === "object") {
+      const existingGroup: Record<string, any> = (integrations as any)[k];
+      const merged: Record<string, any> = { ...existingGroup };
+      for (const [field, val] of Object.entries(group as Record<string, any>)) {
+        if (SECRET_INTEGRATION_FIELDS.has(field) && isMaskedPlaceholder(val)) {
+          continue; // Never overwrite real secrets with masked UI placeholders
+        }
+        merged[field] = val;
+      }
+      (integrations as any)[k] = merged;
+    }
+  }
   logAction("Super Admin", "Integration Centre", "Update Integrations", "Modified external API credentials, gateways, and connection switches");
-  res.json(integrations);
+  res.json(maskIntegrationsResponse(integrations));
 });
 
-app.post("/api/system/backup", (req, res) => {
+app.post("/api/system/backup", requireAdmin, (req, res) => {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const backupFile = `MPLA-BACKUP-${timestamp}-SECURE.zip`;
   logAction("Super Admin", "System Administration", "Manual Backup", `Triggered encrypted system state snapshot: ${backupFile}`);
@@ -4797,7 +5133,7 @@ app.post("/api/system/backup", (req, res) => {
 });
 
 // Detailed Supabase Live Diagnostic Endpoint
-app.get("/api/supabase/status", async (req, res) => {
+app.get("/api/supabase/status", requireAdmin, async (req, res) => {
   const startTime = Date.now();
   let authStatus = "Unknown";
   let authDetails: any = null;
@@ -4840,13 +5176,13 @@ app.get("/api/supabase/status", async (req, res) => {
     dbStatus = `DB_CONNECTION_ERROR: ${err.message}`;
   }
 
-  // 3. Test Storage Buckets
+  // 3. Test Storage Buckets (read-only list check instead of writing probe files)
   const storageBucketsConfigured: string[] = [];
   try {
     const bucketsToCheck = ["avatars", "id-cards", "cms-assets", "documents"];
     for (const b of bucketsToCheck) {
-      const probeRes = await supabaseServer.storage.from(b).upload("diag_probe.txt", "probe", { upsert: true });
-      if (probeRes.error && (probeRes.error.message.includes("row-level security") || probeRes.error.statusCode === "403" || !probeRes.error)) {
+      const listRes = await supabaseServer.storage.from(b).list("", { limit: 1 });
+      if (!listRes.error || listRes.error.message.includes("row-level security")) {
         storageBucketsConfigured.push(b);
       }
     }
@@ -4879,7 +5215,7 @@ app.get("/api/supabase/status", async (req, res) => {
   });
 });
 
-app.post("/api/system/test-integration", async (req, res) => {
+app.post("/api/system/test-integration", requireAdmin, async (req, res) => {
   const { key, provider } = req.body;
 
   if (key === "supabase") {
@@ -5018,13 +5354,13 @@ app.post("/api/auth/send-otp", authRateLimiter, (req, res) => {
     attempts: 0
   });
 
-  logAction("System", "SMS Gateway", "OTP Dispatch", `Dispatched secure OTP to ${rawKey}`);
+  logAction("System", "SMS Gateway", "OTP Dispatch", `Dispatched secure OTP verification code`);
 
-  // In secure production we return masked confirmation; in preview environment we also provide code for convenient testing
+  // Security: never expose the plaintext OTP code in HTTP responses
   res.json({ 
     success: true, 
     maskedPhone: rawKey.includes("@") ? rawKey : `+${rawKey.slice(0, 3)}••••${rawKey.slice(-4)}`,
-    code: otp 
+    message: "Código de verificação OTP enviado com sucesso."
   });
 });
 
@@ -5065,9 +5401,14 @@ const documentsStore: any[] = [
   }
 ];
 
-app.get("/api/documents/:memberId", (req, res) => {
+app.get("/api/documents/:memberId", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { memberId } = req.params;
   const member = members.find(m => m.id === memberId || m.membershipNo === memberId);
+
+  if (session.role !== "admin" && session.sub !== memberId && (!member || member.id !== session.sub)) {
+    return res.status(403).json({ error: "Acesso negado aos documentos de outro militante." });
+  }
   
   const memberDocs = documentsStore.filter(d => d.recipientId === memberId || d.sender === memberId || d.sender === "system");
 
@@ -5087,7 +5428,7 @@ app.get("/api/documents/:memberId", (req, res) => {
         description: "Comprovativo do registo formal no sistema central do MPLA na Cidade do Cabo."
       },
       {
-        id: `auto-[#C8102E]-decl-${member.id}`,
+        id: `auto-mpla-decl-${member.id}`,
         title: `Declaração de Militância Activa - ${member.fullName}`,
         category: "Membership",
         size: "920 KB",
@@ -5111,20 +5452,22 @@ app.get("/api/documents/:memberId", (req, res) => {
   res.json({ success: true, documents: memberDocs });
 });
 
-app.post("/api/documents/upload", (req, res) => {
+app.post("/api/documents/upload", requireAuth, (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { title, category, sender, recipientId, fileName, fileContent, description } = req.body;
   
   if (!title || !fileName) {
     return res.status(400).json({ error: "Título e Nome de ficheiro são obrigatórios." });
   }
 
+  const effectiveSender = session.role === "admin" ? (sender || "admin") : session.sub;
   const newDoc = {
     id: `doc-${Date.now()}`,
     title,
     category: category || "Membership",
     size: fileContent ? `${Math.round(fileContent.length / 1024)} KB` : "1.2 MB",
     date: new Date().toISOString().split('T')[0],
-    sender: sender || "member",
+    sender: effectiveSender,
     recipientId,
     fileName,
     status: "Delivered",
@@ -5136,13 +5479,17 @@ app.post("/api/documents/upload", (req, res) => {
   res.json({ success: true, document: newDoc });
 });
 
-app.post("/api/members/:id/virtual-card", async (req, res) => {
+app.post("/api/members/:id/virtual-card", requireAuth, async (req, res) => {
+  const session: SessionPayload = (req as any).session;
   const { id } = req.params;
   const { action, amount } = req.body;
   
   const member = members.find(m => m.id === id || m.membershipNo === id);
   if (!member) {
     return res.status(404).json({ error: "Militante não encontrado." });
+  }
+  if (session.role !== "admin" && member.id !== session.sub) {
+    return res.status(403).json({ error: "Acesso negado ao cartão virtual de outro militante." });
   }
 
   const whopKey = process.env.Whop_Payment_key || process.env.WHOP_PAYMENT_KEY || process.env.WHOP_API_KEY || "";
@@ -5187,11 +5534,12 @@ app.post("/api/members/:id/virtual-card", async (req, res) => {
     logAction(member.fullName, "Finanças & Quotas", "Alteração de Estado de Cartão", `Cartão Virtual ${member.virtualCardStatus === 'Blocked' ? 'Bloqueado' : 'Desbloqueado'}`);
   }
 
-  res.json({ success: true, member });
+  const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeMember } = member;
+  res.json({ success: true, member: safeMember });
 });
 
 // AI CENTRE ASSISTANT & ANOMALY DETECTOR USING GEMINI 3.8 FLASH
-app.post("/api/ai/ask", async (req, res) => {
+app.post("/api/ai/ask", requireAdmin, async (req, res) => {
   const { prompt } = req.body;
   if (!prompt) return res.status(400).json({ error: "Prompt is required" });
 
@@ -5230,7 +5578,7 @@ Answer the administrator's request using this real data. Keep your responses hig
   }
 });
 
-app.post("/api/ai/analyze", async (req, res) => {
+app.post("/api/ai/analyze", requireAdmin, async (req, res) => {
   const { type } = req.body; // duplicate, anomaly, summary, sentiment, forecast
   const gemini = getGeminiClient();
 
@@ -5341,7 +5689,7 @@ Respond with a JSON object containing:
 });
 
 // AUDIO TRANSCRIPTION USING GEMINI 3.5 TRANSCRIBE
-app.post("/api/ai/transcribe", async (req, res) => {
+app.post("/api/ai/transcribe", requireAuth, async (req, res) => {
   const { audioBase64, mimeType, prompt } = req.body;
   if (!audioBase64) {
     return res.status(400).json({ error: "O ficheiro de áudio é obrigatório (audioBase64)." });
@@ -5647,16 +5995,16 @@ function runBirthdayBackgroundCheck(): { checkedCount: number; sentCount: number
   return { checkedCount: members.length, sentCount, celebrants };
 }
 
-// Check every 12 hours automatically
-setInterval(runBirthdayBackgroundCheck, 1000 * 60 * 60 * 12);
-
-// Run check on startup
-setTimeout(() => {
-  runBirthdayBackgroundCheck();
-}, 1500);
+// Background birthday checks run on long-lived Node servers only (not serverless functions)
+if (!IS_SERVERLESS) {
+  setInterval(runBirthdayBackgroundCheck, 1000 * 60 * 60 * 12).unref();
+  setTimeout(() => {
+    runBirthdayBackgroundCheck();
+  }, 1500).unref();
+}
 
 // API Endpoints for Birthday Background Service
-app.get("/api/birthday-service/status", (req, res) => {
+app.get("/api/birthday-service/status", requireAdmin, (req, res) => {
   const result = runBirthdayBackgroundCheck();
   res.json({
     success: true,
@@ -5667,7 +6015,7 @@ app.get("/api/birthday-service/status", (req, res) => {
   });
 });
 
-app.post("/api/birthday-service/trigger", (req, res) => {
+app.post("/api/birthday-service/trigger", requireAdmin, (req, res) => {
   const result = runBirthdayBackgroundCheck();
   res.json({
     success: true,
@@ -5696,119 +6044,118 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
 
 // Sync state from live Supabase PostgreSQL database
 async function syncFromSupabase() {
-  const { data: supaMembers, error } = await supabaseServer
-    .from("members")
-    .select("*");
-
-  if (error) {
-    throw error;
-  }
-
-  if (supaMembers && supaMembers.length > 0) {
-    console.log(
-      `[SUPABASE] Hydrating ${supaMembers.length} members from Supabase database`
-    );
-
-    supaMembers.forEach((sm: any) => {
-      const existingIdx = members.findIndex(
-        m =>
-          m.id === sm.id ||
-          m.membershipNo === sm.membership_no ||
-          (sm.email && m.email === sm.email)
-      );
-
-      // Keep your existing mapped object and password hash logic here.
-    });
-  }
-
-  const { data: cmsRows, error: cmsError } = await supabaseServer
-    .from("website_cms_config")
-    .select("*")
-    .limit(1);
-
-  if (cmsError) {
-    throw cmsError;
-  }
-
-  if (cmsRows && cmsRows.length > 0) {
-    const row = cmsRows[0];
-
-    if (row.slogan_pt) websiteCMSConfig.heroSubtitlePT = row.slogan_pt;
-    if (row.contact_email) websiteCMSConfig.contactEmail = row.contact_email;
-    if (row.contact_phone) websiteCMSConfig.contactPhone = row.contact_phone;
-
-    console.log("[SUPABASE] CMS Configuration synchronized.");
-  }
-}
-
-let supabaseInitialization: Promise<void> | null = null;
-
-async function ensureSupabaseInitialized() {
-  if (!supabaseInitialization) {
-    supabaseInitialization = syncFromSupabase().catch(error => {
-      supabaseInitialization = null;
-      throw error;
-    });
-  }
-
-  await supabaseInitialization;
-}
-
-// Register BEFORE API routes
-app.use("/api", async (req, res, next) => {
   try {
-    await ensureSupabaseInitialized();
-    next();
-  } catch (error) {
-    console.error("[API INITIALIZATION ERROR]", error);
+    const { data: supaMembers, error } = await supabaseServer.from("members").select("*");
+    if (!error && supaMembers && supaMembers.length > 0) {
+      console.log(`[SUPABASE] Hydrating ${supaMembers.length} members from Supabase database`);
+      supaMembers.forEach((sm: any) => {
+        const existingIdx = members.findIndex(m => m.id === sm.id || m.membershipNo === sm.membership_no || (sm.email && m.email === sm.email));
+        const mapped: Partial<Member> = {
+          id: sm.id,
+          membershipNo: sm.membership_no,
+          nationalId: sm.national_id,
+          idType: (sm.id_type as any) || "BI",
+          fullName: sm.full_name,
+          email: sm.email,
+          mobile: sm.mobile,
+          photo: sm.photo,
+          coverPhoto: sm.cover_photo,
+          photoPositionX: Number(sm.photo_position_x ?? 50),
+          photoPositionY: Number(sm.photo_position_y ?? 50),
+          trackingCode: sm.tracking_code,
+          role: (sm.role as any) || "member",
+          status: (sm.status as any) || "Active",
+          membershipLevel: (sm.membership_level as any) || "Standard",
+          category: (sm.category as any) || "General",
+          organizationWing: (sm.organization_wing as any) || "Militante",
+          militancyLevel: sm.militancy_level || "Militante",
+          province: sm.province || "Western Cape",
+          municipality: sm.municipality || "City of Cape Town",
+          committee: sm.committee || "Comité do MPLA na Cidade do Cabo",
+          registrationDate: sm.registration_date || "2026-01-01",
+          physicalCardStatus: (sm.physical_card_status as any) || "Submitted",
+          physicalCardEstDate: sm.physical_card_est_date || "2026-08-01",
+          cardSignature: sm.card_signature,
+          gender: (sm.gender as any) || "Male",
+          dob: sm.dob || "1995-01-01",
+          placeOfBirth: sm.place_of_birth || "Angola",
+          occupation: sm.occupation || "",
+          employer: sm.employer || "",
+          education: sm.education || "",
+          emergencyContact: sm.emergency_contact || { name: "", phone: "" },
+          bio: sm.bio || "",
+          duesBalance: Number(sm.dues_balance || 0),
+          outstandingBalance: Number(sm.outstanding_balance || 0)
+        };
+        const savedPasswordHash = sm.password_hash || getStoredPasswordHash(sm.id, sm);
+        if (savedPasswordHash) {
+          mapped.passwordHash = savedPasswordHash;
+        }
 
-    res.status(503).json({
-      error: "Service temporarily unavailable"
+        if (existingIdx >= 0) {
+          const preservedHash = members[existingIdx].passwordHash || savedPasswordHash;
+          members[existingIdx] = { 
+            ...members[existingIdx], 
+            ...mapped, 
+            ...(preservedHash ? { passwordHash: preservedHash } : {}) 
+          } as Member;
+        } else {
+          members.push(mapped as Member);
+        }
+      });
+    }
+
+    const { data: cmsRows } = await supabaseServer.from("website_cms_config").select("*").limit(1);
+    if (cmsRows && cmsRows.length > 0) {
+      const row = cmsRows[0];
+      if (row.slogan_pt) websiteCMSConfig.heroSubtitlePT = row.slogan_pt;
+      if (row.contact_email) websiteCMSConfig.contactEmail = row.contact_email;
+      if (row.contact_phone) websiteCMSConfig.contactPhone = row.contact_phone;
+      console.log(`[SUPABASE] CMS Configuration synchronized from database.`);
+    }
+  } catch (e: any) {
+    console.warn("[SUPABASE] Hydration note:", e?.message || e);
+  }
+}
+
+let initPromise: Promise<void> | null = null;
+
+export function ensureInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = syncFromSupabase().catch((err) => {
+      console.warn("[INIT] Supabase hydration warning:", err?.message || err);
     });
   }
-});
+  return initPromise;
+}
 
-// Setup Vite & static serving
+// Setup Vite & static serving for standalone Node execution
 async function startServer() {
-  await ensureSupabaseInitialized();
+  await ensureInitialized();
 
   if (process.env.NODE_ENV !== "production") {
-    // Local development
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
-
     app.use(vite.middlewares);
-
-    app.listen(PORT, "0.0.0.0", () => {
-      console.log(
-        `[FULL-STACK PORTAL] Server listening on http://localhost:${PORT}`
-      );
-    });
-
-  } else if (!process.env.VERCEL) {
-    // Production deployment on a traditional Node.js server
+  } else {
     const distPath = path.join(process.cwd(), "dist");
-
     app.use(express.static(distPath));
-
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
-
-    app.listen(PORT, "0.0.0.0", () => {
-      console.log(
-        `[FULL-STACK PORTAL] Server listening on port ${PORT}`
-      );
-    });
   }
-}
 
-// Start the server only outside Vercel
-if (!process.env.VERCEL) {
-  startServer().catch((error) => {
-    console.error("[SERVER STARTUP ERROR]", error);
-    process.exit(1);
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`[FULL-STACK PORTAL] Server listening on http://localhost:${PORT}`);
   });
 }
+
+if (!IS_SERVERLESS) {
+  startServer();
+}
+
+export { app };
+export default app;

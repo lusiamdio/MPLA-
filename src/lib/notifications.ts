@@ -42,24 +42,35 @@ export function showToast(message: string, type: ToastType = "info", duration = 
   toast.style.opacity = "0";
   toast.style.fontFamily = "system-ui, -apple-system, sans-serif";
 
-  // Colors based on type
+  // Colors & icon based on type (using textContent to prevent HTML injection)
+  let iconChar = "ℹ";
   if (type === "success") {
     toast.style.backgroundColor = "#065f46";
     toast.style.color = "#ffffff";
-    toast.innerHTML = `<span style="font-size:16px;">✓</span> <span>${message}</span>`;
+    iconChar = "✓";
   } else if (type === "error") {
     toast.style.backgroundColor = "#991b1b";
     toast.style.color = "#ffffff";
-    toast.innerHTML = `<span style="font-size:16px;">⚠</span> <span>${message}</span>`;
+    iconChar = "⚠";
   } else if (type === "warning") {
     toast.style.backgroundColor = "#92400e";
     toast.style.color = "#ffffff";
-    toast.innerHTML = `<span style="font-size:16px;">⚡</span> <span>${message}</span>`;
+    iconChar = "⚡";
   } else {
     toast.style.backgroundColor = "#1e293b";
     toast.style.color = "#ffffff";
-    toast.innerHTML = `<span style="font-size:16px;">ℹ</span> <span>${message}</span>`;
+    iconChar = "ℹ";
   }
+
+  const iconSpan = document.createElement("span");
+  iconSpan.style.fontSize = "16px";
+  iconSpan.textContent = iconChar;
+
+  const textSpan = document.createElement("span");
+  textSpan.textContent = String(message ?? "");
+
+  toast.appendChild(iconSpan);
+  toast.appendChild(textSpan);
 
   container.appendChild(toast);
 
