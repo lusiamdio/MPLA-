@@ -223,13 +223,8 @@ const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.NOW_REGION);
 const CREDENTIALS_VAULT_PATH = IS_SERVERLESS
   ? path.join("/tmp", "mpla_data", "credentials_vault.json")
   : path.join(process.cwd(), "data", "credentials_vault.json");
-const ADMIN_VAULT_KEY = "__mpla_super_admin__";
-const ALLOWED_ADMIN_EMAILS = new Set([
-  "comitemplacapetown@gmail.com",
-  "admin@mpla-sa.org",
-  "admin@mpla.org",
-  "admin"
-]);
+const PRIMARY_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "secretariado@mplaafricadosul.co.za").trim().toLowerCase();
+const ALLOWED_ADMIN_EMAILS = new Set([PRIMARY_ADMIN_EMAIL]);
 const credentialsVault = new Map<string, string>(); // identifier (lower email / memNo / id / phone) -> passwordHash
 
 function loadCredentialsVault(): void {
@@ -264,25 +259,13 @@ function saveCredentialsVault(): void {
 }
 
 function isAdminConfigured(): boolean {
-  const envPass = (process.env.ADMIN_PASSCODE || "").trim();
-  return Boolean(envPass) || credentialsVault.has(ADMIN_VAULT_KEY);
+  return Boolean((process.env.ADMIN_PASSCODE || "").trim());
 }
 
 function verifyAdminPassword(password: string): boolean {
   if (!password) return false;
   const envPass = (process.env.ADMIN_PASSCODE || "").trim();
-  if (envPass && timingSafeEqual(password, envPass)) {
-    return true;
-  }
-  const vaultHash = credentialsVault.get(ADMIN_VAULT_KEY);
-  if (vaultHash && verifyPassword(password, vaultHash)) {
-    if (isLegacyHash(vaultHash)) {
-      credentialsVault.set(ADMIN_VAULT_KEY, hashPassword(password));
-      saveCredentialsVault();
-    }
-    return true;
-  }
-  return false;
+  return Boolean(envPass) && timingSafeEqual(password, envPass);
 }
 
 function recordMemberPassword(member: Partial<Member>, passwordHash: string): void {
@@ -358,418 +341,19 @@ export const supabaseServer = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 console.log(`[SUPABASE] Client initialized for project ${SUPABASE_PROJECT_ID} (${SUPABASE_URL})`);
 
 // Global In-Memory Store
-let members: Member[] = [
-  {
-    id: "m-1",
-    membershipNo: "MP-2026-2243",
-    nationalId: "9603125089081",
-    fullName: "Simao",
-    email: "simao.lusimadio@gmail.com",
-    mobile: "+27 82 123 4567",
-    photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop",
-    status: "Active",
-    membershipLevel: "Standard",
-    category: "General",
-    province: "Gauteng",
-    municipality: "City of Johannesburg",
-    committee: "Ward 117 Local Committee",
-    registrationDate: "2026-01-10",
-    physicalCardStatus: "Printing",
-    physicalCardEstDate: "2026-07-28",
-    outstandingBalance: 150,
-    gender: "Male",
-    dob: "1996-07-29",
-    placeOfBirth: "Luanda, Angola",
-    maritalStatus: "Single",
-    emergencyContact: { name: "Maria Lusimadio", phone: "+27 82 987 6543" },
-    occupation: "Software Engineer",
-    employer: "Tech Corp",
-    education: "BSc Computer Science",
-    leadershipRoles: ["Branch Youth Delegate"],
-    registeredEvents: ["e-2"],
-    completedCourses: ["c-1"],
-    votedPolls: { "p-1": "Strongly Agree" },
-    bio: "Militante ativo do MPLA empenhado no desenvolvimento tecnológico, inclusão cívica e fortalecimento da comunidade angolana na África do Sul.",
-    skills: ["Liderança Comunitária", "Desenvolvimento Web", "Comunicação Estratégica", "Mobilização de Quadros"],
-    interests: ["Tecnologia & Inovação", "Ação Social Comunitária", "Juventude & Formação Política", "Relações Diplomáticas"],
-    socialLinks: {
-      linkedin: "https://linkedin.com/in/simao-lusimadio",
-      twitter: "https://x.com/simao_mpla",
-      facebook: "https://facebook.com/simao.lusimadio",
-      instagram: "https://instagram.com/simao.lusimadio",
-      github: "https://github.com/simao-lusimadio",
-      website: "https://simaolusimadio.org"
-    },
-    visibilitySettings: {
-      bio: "public",
-      skills: "public",
-      interests: "members",
-      socialLinks: "public",
-      email: "members",
-      mobile: "private",
-      occupation: "public"
-    }
-  },
-  {
-    id: "m-2",
-    membershipNo: "MP-2026-5942",
-    nationalId: "8507204908123",
-    fullName: "Naledi Mandela",
-    email: "naledi.mandela@party.org",
-    mobile: "+27 71 456 7890",
-    photo: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&h=150&fit=crop",
-    status: "Active",
-    membershipLevel: "Committee",
-    category: "General",
-    province: "Western Cape",
-    municipality: "City of Cape Town",
-    committee: "Ward 57 Committee",
-    registrationDate: "2024-05-12",
-    physicalCardStatus: "Collected",
-    physicalCardEstDate: "2024-06-01",
-    outstandingBalance: 0,
-    gender: "Female",
-    dob: "1985-07-20",
-    maritalStatus: "Married",
-    emergencyContact: { name: "Teboho Mandela", phone: "+27 71 111 2222" },
-    occupation: "Public Relations Officer",
-    employer: "Provincial Dept",
-    education: "BA Communications",
-    leadershipRoles: ["Western Cape Provincial Publicist"],
-    registeredEvents: ["e-1", "e-2"],
-    completedCourses: ["c-1", "c-2"],
-    votedPolls: { "p-1": "Agree" }
-  },
-  {
-    id: "m-3",
-    membershipNo: "MP-2026-0812",
-    nationalId: "9901015091234",
-    fullName: "Thabo Mbeki Jr",
-    email: "thabo.mbeki@gmail.com",
-    mobile: "+27 63 987 6543",
-    photo: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&h=150&fit=crop",
-    status: "Pending Verification",
-    membershipLevel: "Standard",
-    category: "Youth",
-    province: "Gauteng",
-    municipality: "Tshwane",
-    committee: "Ward 2 Local Committee",
-    registrationDate: "2026-07-15",
-    physicalCardStatus: "Submitted",
-    physicalCardEstDate: "2026-08-15",
-    outstandingBalance: 200,
-    gender: "Male",
-    dob: "1999-01-01",
-    maritalStatus: "Single",
-    emergencyContact: { name: "Thabo Mbeki Sr", phone: "+27 11 444 5555" },
-    occupation: "Student",
-    employer: "University of Pretoria",
-    education: "Undergraduate",
-    leadershipRoles: [],
-    registeredEvents: [],
-    completedCourses: [],
-    votedPolls: {}
-  },
-  {
-    id: "m-4",
-    membershipNo: "MP-2026-0813",
-    nationalId: "9901015091234", // Intentional duplicate ID for AI duplicates checker
-    fullName: "T. Mbeki Jr",
-    email: "thabo.duplicate@gmail.com",
-    mobile: "+27 63 987 6543",
-    photo: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&h=150&fit=crop",
-    status: "Pending Verification",
-    membershipLevel: "Standard",
-    category: "Youth",
-    province: "Gauteng",
-    municipality: "Tshwane",
-    committee: "Ward 2 Local Committee",
-    registrationDate: "2026-07-16",
-    physicalCardStatus: "Submitted",
-    physicalCardEstDate: "2026-08-15",
-    outstandingBalance: 200,
-    gender: "Male",
-    dob: "1999-01-01",
-    maritalStatus: "Single",
-    emergencyContact: { name: "Thabo Mbeki Sr", phone: "+27 11 444 5555" },
-    occupation: "Student",
-    employer: "University of Pretoria",
-    education: "Undergraduate",
-    leadershipRoles: [],
-    registeredEvents: [],
-    completedCourses: [],
-    votedPolls: {}
-  },
-  {
-    id: "m-5",
-    membershipNo: "MP-2026-3029",
-    nationalId: "7209115082194",
-    fullName: "Johan de Wet",
-    email: "johan.dewet@telkomsa.net",
-    mobile: "+27 83 234 5678",
-    photo: "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&h=150&fit=crop",
-    status: "Suspended",
-    membershipLevel: "Standard",
-    category: "Senior",
-    province: "Free State",
-    municipality: "Mangaung",
-    committee: "Ward 4 Committee",
-    registrationDate: "2021-03-24",
-    physicalCardStatus: "Quality Check",
-    physicalCardEstDate: "2026-07-20",
-    outstandingBalance: 0,
-    gender: "Male",
-    dob: "1972-09-11",
-    maritalStatus: "Married",
-    emergencyContact: { name: "Annelize de Wet", phone: "+27 83 999 8888" },
-    occupation: "Farmer",
-    employer: "Self-employed",
-    education: "Diploma Agriculture",
-    leadershipRoles: [],
-    registeredEvents: [],
-    completedCourses: ["c-1"],
-    votedPolls: { "p-1": "Disagree" }
-  }
-];
+let members: Member[] = [];
 
-let announcements: Announcement[] = [
-  {
-    id: "a-1",
-    title: "National Campaign: Forward Together 2026",
-    content: "We are officially launching the National Campaign 'Forward Together 2026' on July 25th. This landmark campaign will shape municipal advocacy across all nine provinces. Get involved in your local branch assemblies and mobilizations. Materials and flyers are available for download in the Documents center.",
-    source: "National",
-    date: "2026-07-16",
-    author: "National Communications Directorate",
-    category: "Campaign"
-  },
-  {
-    id: "a-2",
-    title: "Regional Coordinator Appointed for Cape Metro",
-    content: "The National Executive Committee (NEC) has approved the appointment of Dr. Sibongile Khumalo as the new Regional Coordinator for the Cape Town Metro. Dr. Khumalo brings 15 years of community development and grass-roots organization experience.",
-    source: "Regional",
-    date: "2026-07-14",
-    author: "Western Cape Provincial Office",
-    category: "News"
-  },
-  {
-    id: "a-3",
-    title: "Emergency Announcement: Ward 117 Local Venue Change",
-    content: "Please note that the local branch meeting scheduled for Saturday afternoon has been relocated to the Community Hall in Rosebank due to maintenance at the primary library office.",
-    source: "Local",
-    date: "2026-07-17",
-    author: "Ward 117 Secretary",
-    category: "Emergency"
-  },
-  {
-    id: "a-4",
-    title: "Launch of Virtual Political Academy & Training Certificates",
-    content: "The National Education Committee is proud to release three accredited digital masterclasses designed to build campaign leadership, policy analysis, and community organizer skills. Explore the new Learning Center today!",
-    source: "National",
-    date: "2026-07-10",
-    author: "National Training Center",
-    category: "Notice"
-  }
-];
+let announcements: Announcement[] = [];
 
-let events: PartyEvent[] = [
-  {
-    id: "e-1",
-    title: "National Policy Summit 2026",
-    description: "Annual summit gathering members and coordinators nationwide to consult on social security reform, sustainable local economies, and infrastructure guidelines.",
-    date: "2026-08-10T09:00:00",
-    location: "Gallagher Convention Centre, Midrand",
-    venue: "Gallagher Convention Centre",
-    province: "Gauteng",
-    lat: -25.9984,
-    lng: 28.1273,
-    organizer: "National",
-    status: "Upcoming",
-    registeredCount: 412,
-    capacity: 1000,
-    registeredMemberIds: ["m-2"]
-  },
-  {
-    id: "e-2",
-    title: "Local Assembly & Ward Feedback Seminar",
-    description: "Your chance to meet Ward 117 coordinators, discuss local community policing initiatives, utility maintenance reports, and municipal budgets.",
-    date: "2026-08-15T14:00:00",
-    location: "Rosebank Community Hall, Johannesburg",
-    venue: "Rosebank Community Center",
-    province: "Gauteng",
-    lat: -26.1465,
-    lng: 28.0436,
-    organizer: "Local",
-    status: "Upcoming",
-    registeredCount: 48,
-    capacity: 100,
-    registeredMemberIds: ["m-1", "m-2"]
-  },
-  {
-    id: "e-3",
-    title: "Western Cape Leadership Workshop",
-    description: "Intensive training for branch secretaries on event coordination, digital registration metrics, and local conflict resolution.",
-    date: "2026-07-15T10:00:00",
-    location: "Woodstock Assembly Hall, Cape Town",
-    venue: "Woodstock Assembly",
-    province: "Western Cape",
-    lat: -33.9272,
-    lng: 18.4474,
-    organizer: "Provincial",
-    status: "Completed",
-    registeredCount: 30,
-    capacity: 30,
-    registeredMemberIds: ["m-2"]
-  },
-  {
-    id: "e-4",
-    title: "Fórum da Diáspora & Plenário de Militantes",
-    description: "Grande plenário de auscultação dos cidadãos angolanos residentes no Western Cape sobre assistência consular, renovação de vistos e cartão de militante.",
-    date: "2026-08-20T11:00:00",
-    location: "CTICC, City of Cape Town",
-    venue: "Cape Town International Convention Centre (CTICC)",
-    province: "Western Cape",
-    lat: -33.9161,
-    lng: 18.4281,
-    organizer: "Provincial",
-    status: "Upcoming",
-    registeredCount: 185,
-    capacity: 350,
-    registeredMemberIds: ["m-1"]
-  },
-  {
-    id: "e-5",
-    title: "Encontro dos Quadros de Pretória e Tshwane",
-    description: "Reunião de trabalho e formação cívico-patriótica com estudantes e trabalhadores angolanos na província de Gauteng.",
-    date: "2026-08-28T15:00:00",
-    location: "State Theatre Complex, Pretória",
-    venue: "South African State Theatre",
-    province: "Gauteng",
-    lat: -25.7461,
-    lng: 28.1881,
-    organizer: "Municipal",
-    status: "Upcoming",
-    registeredCount: 92,
-    capacity: 150,
-    registeredMemberIds: []
-  },
-  {
-    id: "e-6",
-    title: "Conferência Extraordinária do Comité Central",
-    description: "Sessão magna do Comité para homologação do plano anual de apoio às famílias e jovens militantes na África do Sul.",
-    date: "2026-09-05T09:30:00",
-    location: "Belas Business Park, Talatona, Luanda",
-    venue: "Centro de Convenções de Talatona",
-    province: "Luanda",
-    lat: -8.9094,
-    lng: 13.1872,
-    organizer: "National",
-    status: "Upcoming",
-    registeredCount: 520,
-    capacity: 800,
-    registeredMemberIds: ["m-1"]
-  }
-];
+let events: PartyEvent[] = [];
 
-let chatChannels: ChatChannel[] = [
-  {
-    id: "c-1",
-    memberId: "m-1",
-    type: "Local Committee",
-    messages: [
-      { sender: "member", senderName: "Simao Lusimadio", text: "Hello Ward 117 leadership. I wanted to ask how I can assist with flyers distribution for the Rosebank meeting next week?", timestamp: "2026-07-16T10:30:00Z" },
-      { sender: "admin", senderName: "Ward Leader (Naledi)", text: "Hi Simao! Thank you so much for volunteering. We have packages printed and ready. You can pick them up from the municipal ward office tomorrow anytime between 9 AM and 4 PM.", timestamp: "2026-07-16T11:15:00Z" },
-      { sender: "member", senderName: "Simao Lusimadio", text: "Brilliant, will collect them during lunch tomorrow!", timestamp: "2026-07-16T11:20:00Z" }
-    ]
-  },
-  {
-    id: "c-2",
-    memberId: "m-1",
-    type: "National Helpdesk",
-    messages: [
-      { sender: "member", senderName: "Simao Lusimadio", text: "Good day, I paid my outstanding balance via EFT yesterday but my dashboard still shows R150 outstanding. Could you please reconcile this?", timestamp: "2026-07-17T08:00:00Z" },
-      { sender: "admin", senderName: "National Finance Desk", text: "Greetings Simao, standard EFT settlements can take up to 48 hours. I will tag our banking reconciliation officer to prioritize yours. Please ensure your reference was MP-2026-1024.", timestamp: "2026-07-17T09:45:00Z" }
-    ]
-  }
-];
+let chatChannels: ChatChannel[] = [];
 
-let supportTickets: SupportTicket[] = [
-  {
-    id: "TKT-1082",
-    memberId: "m-1",
-    type: "Card Replacement",
-    description: "Requested a replacement card since I moved to Gauteng and need Ward 117 labeled as my voting committee on the physical badge.",
-    status: "In Progress",
-    assignedOfficer: "Kabelo Mokoena (Printing Officer)",
-    estResolutionTime: "4 days",
-    createdAt: "2026-07-14T11:00:00Z",
-    replies: [
-      { sender: "member", senderName: "Simao Lusimadio", text: "I have uploaded my new proof of residence. Can you double check if it is sufficient?", timestamp: "2026-07-14T11:05:00Z" },
-      { sender: "officer", senderName: "Kabelo Mokoena", text: "Hi Simao, the document is approved. Your physical card status is updated to 'Printing' and will be printed in our next batch tomorrow.", timestamp: "2026-07-15T09:30:00Z" }
-    ]
-  },
-  {
-    id: "TKT-1083",
-    memberId: "m-1",
-    type: "Profile Correction",
-    description: "My date of birth is listed as 12 March 1996, but my national ID is 9603125089081 which translates to March 12, 1996. Wait, actually that is correct, my middle name is misspelled as 'Lusimadio' instead of 'Luzimadio'. Could we correct this?",
-    status: "Open",
-    assignedOfficer: "Zola Ndlovu (Registration Officer)",
-    estResolutionTime: "24 hours",
-    createdAt: "2026-07-17T10:15:00Z",
-    replies: []
-  }
-];
+let supportTickets: SupportTicket[] = [];
 
-let surveyPolls: SurveyPoll[] = [
-  {
-    id: "p-1",
-    title: "Draft Infrastructure & Municipal Investment Proposal",
-    description: "Should local committees receive direct allocations of 15% of provincial infrastructure funds to spend directly on local road repairs?",
-    options: ["Strongly Agree", "Agree", "Neutral", "Disagree", "Strongly Disagree"],
-    votes: { "Strongly Agree": 142, "Agree": 89, "Neutral": 12, "Disagree": 8, "Strongly Disagree": 3 },
-    votedMemberIds: ["m-1", "m-2", "m-5"],
-    isAnonymous: true
-  },
-  {
-    id: "p-2",
-    title: "Preferred Virtual Educational Forum Slots",
-    description: "What time slot works best for the bi-weekly live policy discussions?",
-    options: ["Weekday Evenings (6 PM - 8 PM)", "Saturday Mornings (9 AM - 11 AM)", "Saturday Afternoons (2 PM - 4 PM)", "Sunday Afternoons (3 PM - 5 PM)"],
-    votes: { "Weekday Evenings (6 PM - 8 PM)": 45, "Saturday Mornings (9 AM - 11 AM)": 78, "Saturday Afternoons (2 PM - 4 PM)": 32, "Sunday Afternoons (3 PM - 5 PM)": 12 },
-    votedMemberIds: ["m-2"],
-    isAnonymous: false
-  }
-];
+let surveyPolls: SurveyPoll[] = [];
 
-let paymentLogs: PaymentLog[] = [
-  {
-    id: "p-101",
-    memberId: "m-1",
-    amount: 100,
-    date: "2026-01-10",
-    method: "Credit Card",
-    status: "Successful",
-    purpose: "Annual Membership Renewal"
-  },
-  {
-    id: "p-102",
-    memberId: "m-1",
-    amount: 50,
-    date: "2026-04-12",
-    method: "Mobile Money",
-    status: "Successful",
-    purpose: "Monthly Dues"
-  },
-  {
-    id: "p-103",
-    memberId: "m-2",
-    amount: 250,
-    date: "2025-12-01",
-    method: "Credit Card",
-    status: "Successful",
-    purpose: "Donation"
-  }
-];
+let paymentLogs: PaymentLog[] = [];
 
 let learningCourses: LearningCourse[] = [
   {
@@ -790,7 +374,7 @@ let learningCourses: LearningCourse[] = [
     formatDescription: "Sessão de acolhimento presencial + módulo digital introdutório + manual do novo militante.",
     category: "Formação de Base",
     duration: "4 horas (Sessão Presencial + E-learning)",
-    videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
+    videoUrl: "",
     contentMarkdown: `# PILAR I — FORMAÇÃO DE BASE (ACOLHIMENTO)
 *Academia Política do MPLA • Programa Oficial de Integração Doutrinária*
 
@@ -924,7 +508,7 @@ A Comunidade Angolana na África do Sul constitui uma das mais dinâmicas e expr
     formatDescription: "Ciclo de seminários trimestrais + leituras dirigidas + debates temáticos.",
     category: "Ideologia Contínua",
     duration: "5 horas (Ciclo Trimestral + Debates)",
-    videoUrl: "https://www.w3schools.com/html/movie.mp4",
+    videoUrl: "",
     contentMarkdown: `# PILAR II — FORMAÇÃO POLÍTICA E IDEOLÓGICA CONTÍNUA
 *Academia Política do MPLA • Programa Permanente de Doutrina e Pensamento Crítico*
 
@@ -1039,7 +623,7 @@ A formação política do militante não se esgota no acolhimento inicial. Const
     formatDescription: "Programa intensivo anual, seguido de estágio prático em funções de coordenação.",
     category: "Liderança de Quadros",
     duration: "6 horas (Programa Intensivo Anual + Estágio)",
-    videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
+    videoUrl: "",
     contentMarkdown: `# PILAR III — FORMAÇÃO DE QUADROS E LIDERANÇA
 *Academia Política do MPLA • Programa Avançado de Gestão e Direcção Política*
 
@@ -1149,7 +733,7 @@ O quadro partidário não é apenas um militante com responsabilidades administr
     formatDescription: "Curso de formação de formadores, com certificação interna e acompanhamento por mentoria.",
     category: "Pedagogia & Formadores",
     duration: "5 horas (Certificação Interna + Mentoria)",
-    videoUrl: "https://www.w3schools.com/html/movie.mp4",
+    videoUrl: "",
     contentMarkdown: `# PILAR IV — FORMAÇÃO DE FORMADORES
 *Academia Política do MPLA • Multiplicação Doutrinária e Sustentabilidade Pedagógica*
 
@@ -1257,7 +841,7 @@ A sustentabilidade política de qualquer grande movimento assenta na sua capacid
     formatDescription: "Conteúdos assíncronos + sessões ao vivo mensais + avaliação digital.",
     category: "Formação Digital & Diáspora",
     duration: "4 horas (Conteúdos Assíncronos + Webinars)",
-    videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
+    videoUrl: "",
     contentMarkdown: `# PILAR V — FORMAÇÃO DIGITAL E À DISTÂNCIA
 *Academia Política do MPLA • Inovação Tecnológica e Conectividade da Diáspora*
 
@@ -1317,116 +901,8 @@ A Formação Digital é, portanto, a espinha dorsal que conecta permanentemente 
         description: "Directrizes éticas sobre segurança digital e combate às campanhas de desinformação."
       }
     ],
-    extraMaterials: [
-      {
-        title: "Estatutos Consolidados do MPLA (Edição Diáspora 2026)",
-        type: "Estatutos & Regulamentos",
-        format: "PDF",
-        url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        size: "4.2 MB",
-        category: "Doutrina",
-        description: "Texto oficial consolidado dos Estatutos do Partido, definindo direitos, deveres, disciplina e princípios de organização partidária."
-      },
-      {
-        title: "Cartilha de Cidadania & Apoio Consular na África do Sul",
-        type: "Manual Prático",
-        format: "PDF",
-        url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        size: "2.8 MB",
-        category: "Comunidade",
-        description: "Guia completo de regularização migratória, emissão de documentos consulares angolanos, registo civil e integração socioeconómica."
-      },
-      {
-        title: "Compêndio de Discursos Fundamentais dos Líderes do MPLA",
-        type: "Antologia Histórica",
-        format: "E-Book",
-        url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        size: "6.1 MB",
-        category: "História",
-        description: "Coletânea dos pronunciamentos mais marcantes dos Presidentes Agostinho Neto, José Eduardo dos Santos e João Lourenço."
-      },
-      {
-        title: "Caderno de Liderança de Quadros & Gestão de Estruturas",
-        type: "Caderno Técnico",
-        format: "PDF",
-        url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        size: "3.5 MB",
-        category: "Liderança",
-        description: "Metodologias de gestão de CAPs, elaboração de relatórios, técnicas de moderação de assembleias e protocolo político."
-      },
-      {
-        title: "Pacote de Pílulas de Conhecimento para WhatsApp (Edição 2026)",
-        type: "Infográficos & Microformação",
-        format: "ZIP / Imagens",
-        url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        size: "8.7 MB",
-        category: "Microlearning",
-        description: "Conjunto de 12 infográficos oficiais e cartões visuais optimizados para difusão pedagógica em grupos e redes sociais."
-      },
-      {
-        title: "Guia Passo-a-Passo do Cartão Digital & Certificação",
-        type: "Tutorial Ilustrado",
-        format: "PDF",
-        url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        size: "1.9 MB",
-        category: "Tecnologia",
-        description: "Instruções com capturas de ecrã para validar o cartão de membro com QR Code e solicitar o Certificado Oficial de Mérito."
-      }
-    ],
-    previousClasses: [
-      {
-        id: "class-1",
-        title: "Aula Magna: História da Luta de Libertação e a Diáspora Africana",
-        date: "15 de Janeiro de 2026",
-        speaker: "Comitê Central • Direcção de Formação Ideológica",
-        topic: "História & Fundação",
-        duration: "58 minutos",
-        youtubeId: "dQw4w9WgXcQ",
-        youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-        slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        summary: "Análise profunda das origens do nacionalismo angolano, o papel decisivo da diáspora africana nos países da Linha da Frente e as etapas históricas da fundação do MPLA."
-      },
-      {
-        id: "class-2",
-        title: "Seminário Especial: Estatutos do Partido, Direitos e Disciplina Militante",
-        date: "28 de Fevereiro de 2026",
-        speaker: "Comissão de Auditoria, Ética e Disciplina Partidária",
-        topic: "Estatutos & Ética",
-        duration: "1h 12m",
-        youtubeId: "dQw4w9WgXcQ",
-        youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-        slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        summary: "Estudo comparado dos direitos e deveres dos militantes no exterior, processo de auscultação democrática interna, pagamento de quotas e disciplina partidária."
-      },
-      {
-        id: "class-3",
-        title: "Conferência: Relações Bilaterais Angola — África do Sul e a Diáspora na SADC",
-        date: "12 de Março de 2026",
-        speaker: "Secretariado para as Questões da Comunidade & Relações Externas",
-        topic: "Diplomacia & SADC",
-        duration: "1h 05m",
-        youtubeId: "dQw4w9WgXcQ",
-        youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-        slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        summary: "Panorâmica da cooperação estratégica entre Luanda e Pretória, acordos de mobilidade, integração de estudantes e trabalhadores e protecção da comunidade."
-      },
-      {
-        id: "class-4",
-        title: "Masterclass: Liderança, Comunicação Responsável e Combate à Desinformação",
-        date: "02 de Abril de 2026",
-        speaker: "Secretariado para Informação, Propaganda e Formação Militante",
-        topic: "Comunicação Digital",
-        duration: "48 minutos",
-        youtubeId: "dQw4w9WgXcQ",
-        youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-        slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-        summary: "Práticas modernas de oratória, criação de mensagens pedagógicas (pílulas de conhecimento), combate a notícias falsas nas redes e postura do militante online."
-      }
-    ],
+    extraMaterials: [],
+    previousClasses: [],
     socialChannels: [
       {
         title: "Grupo Oficial de Militantes MPLA — África do Sul",
@@ -1513,49 +989,15 @@ A Formação Digital é, portanto, a espinha dorsal que conecta permanentemente 
   }
 ];
 
-let auditLogs: SystemAuditLog[] = [
-  {
-    id: "a-101",
-    timestamp: "2026-07-17T11:20:00Z",
-    user: "Simao Lusimadio",
-    role: "Member",
-    action: "Login",
-    device: "Chrome / macOS",
-    location: "Johannesburg, ZA",
-    ip: "105.4.120.89",
-    details: "Logged in successfully to Member Platform via OTP"
-  },
-  {
-    id: "a-102",
-    timestamp: "2026-07-17T11:25:00Z",
-    user: "Kabelo Mokoena",
-    role: "Printing Officer",
-    action: "Card Printing Status Change",
-    device: "Firefox / Ubuntu",
-    location: "Pretoria, ZA",
-    ip: "196.22.45.10",
-    details: "Changed Simao Lusimadio physical card status to 'Printing'"
-  },
-  {
-    id: "a-103",
-    timestamp: "2026-07-16T15:30:00Z",
-    user: "Naledi Mandela",
-    role: "Committee Leader",
-    action: "Publish Announcement",
-    device: "Safari / iPhone",
-    location: "Cape Town, ZA",
-    ip: "41.13.90.124",
-    details: "Published local announcement: 'Emergency Announcement: Ward 117 Local Venue Change'"
-  }
-];
+let auditLogs: SystemAuditLog[] = [];
 
 let inventoryStats: InventoryStats = {
-  blankCards: 4850,
-  printersStatus: "Online",
-  inkPercent: 78,
-  ribbonPercent: 62,
-  packagingEnvelopes: 12000,
-  holograms: 4200
+  blankCards: 0,
+  printersStatus: "Offline",
+  inkPercent: 0,
+  ribbonPercent: 0,
+  packagingEnvelopes: 0,
+  holograms: 0
 };
 
 // Log helper to simulate database updates
@@ -1602,56 +1044,6 @@ app.get("/api/generate-membership-no", (req, res) => {
   res.json({ success: true, membershipNo });
 });
 
-// Admin Setup Status & One-Time First-Run Bootstrap Flow
-app.get("/api/auth/admin-status", (_req, res) => {
-  res.json({
-    needsSetup: !isAdminConfigured(),
-    envManaged: Boolean((process.env.ADMIN_PASSCODE || "").trim())
-  });
-});
-
-app.post("/api/auth/admin-setup", authRateLimiter, (req, res) => {
-  if (isAdminConfigured()) {
-    return res.status(403).json({ error: "A palavra-passe do administrador já foi configurada. Por favor, inicie sessão." });
-  }
-  const { email, password } = req.body || {};
-  const cleanEmail = String(email || "comitemplacapetown@gmail.com").trim().toLowerCase();
-  if (!ALLOWED_ADMIN_EMAILS.has(cleanEmail)) {
-    return res.status(400).json({ error: "E-mail de administrador não autorizado para configuração inicial." });
-  }
-  if (!password || typeof password !== "string" || password.length < 10) {
-    return res.status(400).json({ error: "A palavra-passe inicial do administrador deve ter pelo menos 10 caracteres." });
-  }
-
-  credentialsVault.set(ADMIN_VAULT_KEY, hashPassword(password));
-  saveCredentialsVault();
-
-  const adminUser = {
-    id: "admin-hq",
-    membershipNo: "MPLA-ADMIN-HQ-99",
-    fullName: "Comité de MPLA Cape Town Super Admin",
-    email: cleanEmail === "admin" ? "comitemplacapetown@gmail.com" : cleanEmail,
-    photo: "https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop",
-    status: "Active"
-  };
-
-  const token = createSessionToken({
-    sub: adminUser.id,
-    role: "admin",
-    email: adminUser.email,
-    fullName: adminUser.fullName,
-    membershipNo: adminUser.membershipNo
-  });
-
-  logAction("Super Admin", "Authentication", "Initial Admin Setup", `Completed first-run admin credential setup for ${adminUser.email}`);
-  return res.status(201).json({
-    success: true,
-    role: "admin",
-    token,
-    user: adminUser
-  });
-});
-
 // Authentication API
 app.post("/api/auth/login", authRateLimiter, async (req, res) => {
   const { identifier, password, role, otpCode } = req.body || {};
@@ -1662,9 +1054,8 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
   // Check Admin first
   if (role === "admin") {
     if (!isAdminConfigured()) {
-      return res.status(403).json({
-        error: "A conta de Super Administrador ainda não foi configurada. Defina uma palavra-passe inicial segura no formulário de configuração.",
-        needsAdminSetup: true
+      return res.status(503).json({
+        error: "As credenciais de administrador não estão configuradas no servidor. Defina a variável de ambiente ADMIN_PASSCODE."
       });
     }
 
@@ -1676,8 +1067,8 @@ app.post("/api/auth/login", authRateLimiter, async (req, res) => {
       const adminUser = {
         id: "admin-hq",
         membershipNo: "MPLA-ADMIN-HQ-99",
-        fullName: "Comité de MPLA Cape Town Super Admin",
-        email: cleanId === "admin" ? "comitemplacapetown@gmail.com" : cleanId,
+        fullName: "Secretariado MPLA África do Sul — Super Admin",
+        email: cleanId,
         photo: "https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop",
         status: "Active"
       };
@@ -1918,23 +1309,49 @@ app.post("/api/members", requireAdmin, (req, res) => {
     }
   }
 
+  const rawPassword = typeof req.body.password === "string" ? req.body.password.trim() : "";
+  const safeBody = { ...req.body };
+  delete safeBody.password;
+  delete safeBody.passwordHash;
+  delete safeBody.id;
+
   const newMember: Member = {
-    ...req.body,
-    id: `m-${Date.now()}`,
+    ...safeBody,
+    id: `m-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     membershipNo: finalMembershipNo,
-    nationalId: finalNatId || req.body.nationalId,
+    nationalId: finalNatId || req.body.nationalId || "",
     idType: finalIdType,
     organizationWing: wing,
-    militancyLevel: militancyLevel,
+    militancyLevel: req.body.militancyLevel || militancyLevel,
+    status: req.body.status || "Active",
+    membershipLevel: req.body.membershipLevel || "Standard",
+    category: req.body.category || "General",
+    role: req.body.role === "admin" ? "admin" : "member",
+    physicalCardStatus: req.body.physicalCardStatus || "Submitted",
+    physicalCardEstDate: req.body.physicalCardEstDate || new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString().split("T")[0],
     registrationDate: new Date().toISOString().split("T")[0],
-    outstandingBalance: 0, // Initial quota is R0 on first registration
-    registeredEvents: [],
-    completedCourses: [],
-    votedPolls: {}
+    outstandingBalance: Math.max(0, Number(req.body.outstandingBalance) || 0),
+    duesBalance: Math.max(0, Number(req.body.duesBalance ?? req.body.outstandingBalance) || 0),
+    isRealData: true,
+    photo: req.body.photo || "",
+    emergencyContact: req.body.emergencyContact || { name: "", phone: req.body.mobile || "" },
+    leadershipRoles: Array.isArray(req.body.leadershipRoles) ? req.body.leadershipRoles : [],
+    registeredEvents: Array.isArray(req.body.registeredEvents) ? req.body.registeredEvents : [],
+    completedCourses: Array.isArray(req.body.completedCourses) ? req.body.completedCourses : [],
+    votedPolls: req.body.votedPolls && typeof req.body.votedPolls === "object" ? req.body.votedPolls : {}
   };
-  members.push(newMember);
+  newMember.cardSignature = generateCardSignature(newMember);
+
+  if (rawPassword.length >= 8) {
+    newMember.passwordHash = hashPassword(rawPassword);
+    recordMemberPassword(newMember, newMember.passwordHash);
+  }
+
+  members.unshift(newMember);
+  upsertMemberToSupabase(newMember, newMember.passwordHash).catch(() => {});
   logAction("Super Admin", "National Admin", "Create Member", `Created member profile for ${newMember.fullName} (${finalMembershipNo})`);
-  res.status(201).json(newMember);
+  const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeCreated } = newMember;
+  res.status(201).json(safeCreated);
 });
 
 // Safe ISO date helper (YYYY-MM-DD) so invalid/empty strings never fail Postgres DATE inserts
@@ -2346,13 +1763,117 @@ app.put("/api/members/:id", requireAuth, (req, res) => {
   }
 
   const merged: Member = { ...oldData, ...updatedPayload };
+  if (isAdmin && updatedPayload.outstandingBalance !== undefined) {
+    merged.outstandingBalance = Math.max(0, Number(updatedPayload.outstandingBalance) || 0);
+  }
   merged.cardSignature = generateCardSignature(merged);
   members[index] = merged;
+  upsertMemberToSupabase(merged).catch(() => {});
 
-  logAction(isAdmin ? "Administrator" : members[index].fullName, "Member Management", "Update Member Profile", `Updated profile for ${members[index].fullName}`);
+  logAction(isAdmin ? "Super Admin" : members[index].fullName, "Member Management", "Update Member Profile", `Updated profile for ${members[index].fullName} (${members[index].membershipNo})`);
   
   const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeUpdated } = members[index];
   res.json(safeUpdated);
+});
+
+// Super Admin: Bulk Member Actions
+app.post("/api/members/bulk-update", requireAdmin, (req, res) => {
+  const { ids, action, value } = req.body || {};
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ error: "Selecione pelo menos um militante." });
+  }
+  const idSet = new Set(ids.map(String));
+  let affectedCount = 0;
+
+  if (action === "delete") {
+    const before = members.length;
+    members = members.filter(m => !idSet.has(m.id));
+    affectedCount = before - members.length;
+    ids.forEach(id => {
+      try {
+        supabaseServer.from("members").delete().eq("id", String(id)).then(() => {}, () => {});
+      } catch (_e) {}
+    });
+    logAction("Super Admin", "National Admin", "Bulk Delete Members", `Deleted ${affectedCount} member records`);
+    return res.json({ success: true, action, affectedCount });
+  }
+
+  members.forEach((m, idx) => {
+    if (!idSet.has(m.id)) return;
+    let changed = true;
+    switch (action) {
+      case "approve":
+        m.status = "Active";
+        if (m.physicalCardStatus === "Submitted" || m.physicalCardStatus === "Verification") {
+          m.physicalCardStatus = "Approved";
+        }
+        break;
+      case "suspend":
+        m.status = "Suspended";
+        break;
+      case "reactivate":
+        m.status = "Active";
+        break;
+      case "deactivate":
+        m.status = "Inactive";
+        break;
+      case "assign_committee":
+        if (value && typeof value === "string") m.committee = value.trim();
+        else changed = false;
+        break;
+      case "set_level":
+        if (value && ["Standard", "Silver", "Gold", "Platinum", "Committee"].includes(value)) {
+          m.membershipLevel = value as Member["membershipLevel"];
+        } else changed = false;
+        break;
+      case "set_card_status":
+        if (value && typeof value === "string") {
+          m.physicalCardStatus = value as Member["physicalCardStatus"];
+        } else changed = false;
+        break;
+      case "waive_dues":
+        m.outstandingBalance = 0;
+        m.duesBalance = 0;
+        m.lastRenewalDate = new Date().toISOString().split("T")[0];
+        if (!m.paymentHistory) m.paymentHistory = [];
+        m.paymentHistory.unshift({
+          id: `p-waive-${Date.now()}-${idx}`,
+          date: new Date().toISOString().split("T")[0],
+          amount: 0,
+          purpose: "Isenção de Quota em Lote pelo Super Admin",
+          status: "Waived"
+        });
+        break;
+      default:
+        changed = false;
+    }
+    if (changed) {
+      m.cardSignature = generateCardSignature(m);
+      upsertMemberToSupabase(m).catch(() => {});
+      affectedCount++;
+    }
+  });
+
+  logAction("Super Admin", "National Admin", "Bulk Update Members", `Action "${action}" applied to ${affectedCount} member(s)${value ? ` -> ${value}` : ""}`);
+  res.json({ success: true, action, affectedCount });
+});
+
+// Super Admin: Reset Member Password
+app.post("/api/members/:id/reset-password", requireAdmin, (req, res) => {
+  const { id } = req.params;
+  const { newPassword } = req.body || {};
+  const member = members.find(m => m.id === id);
+  if (!member) return res.status(404).json({ error: "Militante não encontrado." });
+
+  if (!newPassword || typeof newPassword !== "string" || newPassword.length < 8) {
+    return res.status(400).json({ error: "A nova palavra-passe deve ter pelo menos 8 caracteres." });
+  }
+
+  member.passwordHash = hashPassword(newPassword);
+  recordMemberPassword(member, member.passwordHash);
+  upsertMemberToSupabase(member, member.passwordHash).catch(() => {});
+  logAction("Super Admin", "Security", "Admin Password Reset", `Super Admin reset password for ${member.fullName} (${member.membershipNo})`);
+  res.json({ success: true, message: `Palavra-passe de ${member.fullName} redefinida com sucesso.` });
 });
 
 app.delete("/api/members/:id", requireAdmin, (req, res) => {
@@ -2361,6 +1882,9 @@ app.delete("/api/members/:id", requireAdmin, (req, res) => {
   if (index === -1) return res.status(404).json({ error: "Member not found" });
 
   const deleted = members.splice(index, 1)[0];
+  try {
+    supabaseServer.from("members").delete().eq("id", id).then(() => {}, () => {});
+  } catch (_e) {}
   logAction("Super Admin", "National Admin", "Delete Member", `Permanently deleted member record: ${deleted.fullName}`);
   res.json({ success: true, id });
 });
@@ -2740,15 +2264,7 @@ interface AdminNotification {
   meta?: any;
 }
 
-let adminNotifications: AdminNotification[] = [
-  {
-    id: "notif-1",
-    type: "system",
-    message: "Sistema Central MPLA Cape Town foi inicializado para monitorização de eventos e credenciais.",
-    timestamp: new Date().toISOString(),
-    read: false
-  }
-];
+let adminNotifications: AdminNotification[] = [];
 
 app.post("/api/events/:id/register", requireAuth, (req, res) => {
   const { id } = req.params;
@@ -2886,31 +2402,37 @@ app.post("/api/tickets/:id/replies", requireAuth, (req, res) => {
     return res.status(403).json({ error: "Acesso negado a este pedido de apoio." });
   }
 
+  const effectiveSender: "member" | "officer" = session.role === "admin" ? (sender === "member" ? "member" : "officer") : "member";
+  const memberRecord = members.find(m => m.id === session.sub);
+  const effectiveSenderName = session.role === "admin"
+    ? (senderName || "Comando Central HQ")
+    : (memberRecord?.fullName || "Militante");
+
   ticket.replies.push({
-    sender,
-    senderName,
-    text,
+    sender: effectiveSender,
+    senderName: effectiveSenderName,
+    text: String(text || ""),
     timestamp: new Date().toISOString()
   });
 
-  if (sender === "officer") {
+  if (effectiveSender === "officer") {
     ticket.status = "In Progress";
-  } else if (sender === "member") {
+  } else if (effectiveSender === "member") {
     // Notify Super Admin of member reply
     adminNotifications.unshift({
       id: `notif-${Date.now()}`,
       type: "support_reply",
-      message: `Resposta de Militante no Ticket ${id}: ${senderName} respondeu: "${text.slice(0, 60)}${text.length > 60 ? '...' : ''}"`,
+      message: `Resposta de Militante no Ticket ${id}: ${effectiveSenderName} respondeu: "${String(text || "").slice(0, 60)}${String(text || "").length > 60 ? '...' : ''}"`,
       timestamp: new Date().toISOString(),
       read: false,
       meta: {
         ticketId: id,
-        senderName
+        senderName: effectiveSenderName
       }
     });
   }
 
-  logAction(senderName, sender === "officer" ? "Support Desk" : "Member", "Ticket Reply", `Replied to ticket ${id}`);
+  logAction(effectiveSenderName, effectiveSender === "officer" ? "Support Desk" : "Member", "Ticket Reply", `Replied to ticket ${id}`);
   res.status(201).json(ticket);
 });
 
@@ -2973,10 +2495,14 @@ app.post("/api/chats/:id/messages", requireAuth, (req, res) => {
     return res.status(403).json({ error: "Acesso negado a este canal de mensagens." });
   }
 
+  const effectiveSender: "member" | "admin" = session.role === "admin" ? (sender === "member" ? "member" : "admin") : "member";
+  const memberRecord = members.find(m => m.id === session.sub);
+  const effectiveSenderName = session.role === "admin" ? (senderName || "Comando Central HQ") : (memberRecord?.fullName || "Militante");
+
   channel.messages.push({
-    sender,
-    senderName,
-    text,
+    sender: effectiveSender,
+    senderName: effectiveSenderName,
+    text: String(text || ""),
     timestamp: new Date().toISOString()
   });
 
@@ -3142,54 +2668,7 @@ interface AbsaRecurringSubscriptionRecord {
   totalPaid: number;
 }
 
-let absaRecurringSubscriptions: AbsaRecurringSubscriptionRecord[] = [
-  {
-    id: "sub-absa-8901",
-    memberId: "m-1",
-    memberName: "João Manuel da Silva",
-    membershipNo: "MPLA-ZA-2026-0891",
-    amount: 120,
-    currency: "ZAR",
-    interval: "monthly",
-    purpose: "Quotas Mensais de Membro",
-    status: "Active",
-    payerIdentificationType: "Account",
-    payerIdentification: "4064583487",
-    absaPaymentId: "3d6fde73-35f3-4183-ad23-111111187543",
-    absaTransactionId: "d9f0145b-f2f4-4339-9e1d-3b4627edf570",
-    accountIndex: 1,
-    accountName: "Current account",
-    accountNumberMasked: "******3103",
-    createdAt: "2026-01-15",
-    nextBillingDate: "2026-09-15",
-    lastBilledDate: "2026-08-15",
-    billingCount: 8,
-    totalPaid: 960
-  },
-  {
-    id: "sub-absa-8902",
-    memberId: "m-2",
-    memberName: "Maria Antónia dos Santos",
-    membershipNo: "MPLA-ZA-2026-1044",
-    amount: 500,
-    currency: "ZAR",
-    interval: "annual",
-    purpose: "Renovação Anual & Contribuição OMA",
-    status: "Active",
-    payerIdentificationType: "SAID",
-    payerIdentification: "8904125890082",
-    absaPaymentId: "a189fde3-11a2-4199-bd12-881249182390",
-    absaTransactionId: "c890124b-3f41-4190-8a12-991283019283",
-    accountIndex: 2,
-    accountName: "Savings account",
-    accountNumberMasked: "******9041",
-    createdAt: "2026-02-01",
-    nextBillingDate: "2027-02-01",
-    lastBilledDate: "2026-02-01",
-    billingCount: 1,
-    totalPaid: 500
-  }
-];
+let absaRecurringSubscriptions: AbsaRecurringSubscriptionRecord[] = [];
 
 // In-memory pending Absa consents store
 const pendingAbsaConsents = new Map<string, any>();
@@ -3792,13 +3271,18 @@ app.get("/api/absa/admin/overview", requireAdmin, (req, res) => {
     return acc;
   }, 0);
 
+  const successfulAbsa = absaPayments.filter(p => p.status === "Successful").length;
+  const computedSuccessRate = absaPayments.length > 0
+    ? Math.round((successfulAbsa / absaPayments.length) * 1000) / 10
+    : 0;
+
   res.json({
     totalVolumeZAR,
     totalVolumeAOA: Math.round(totalVolumeZAR * ABSA_FX_RATES["ZARAOA"].midRate),
     totalTransactionsCount: absaPayments.length,
     activeSubscriptionsCount: activeSubs.length,
     monthlyRecurringRevenueZAR: Math.round(monthlyRecurringRevenue),
-    sureCheckSuccessRate: 99.4,
+    sureCheckSuccessRate: computedSuccessRate,
     aisConnectionStatus: "Active (Absa South Africa Playpen / Production Ready)",
     merchantId: "4064583487",
     currency: "ZAR",
@@ -3830,61 +3314,7 @@ app.post("/api/absa/admin/refund", requireAdmin, (req, res) => {
 // 9. ABSA AUTOMATED AUDIT & RECONCILIATION ENGINE
 // ==========================================
 
-let reconciliationDiscrepancies: any[] = [
-  {
-    id: "disc-101",
-    type: "pending_bank_settled",
-    severity: "medium",
-    description: "Pagamento registado como 'Pendente' no portal, mas confirmado como 'Credit/Booked' no extrato bancário Absa (Ref: ABSA-TX-90412).",
-    localTransactionId: "p-102",
-    bankTransactionId: "ABSA-TX-p-102",
-    memberId: "m-1",
-    memberName: "Lusimanadio Soki Simão",
-    localAmount: 50,
-    bankAmount: 50,
-    localStatus: "Pending",
-    bankStatus: "Booked",
-    transactionDate: "2026-08-14",
-    resolved: false,
-    autoResolvable: true
-  },
-  {
-    id: "disc-102",
-    type: "missing_statement_ref",
-    severity: "high",
-    description: "Depósito direto Absa EFT de R150.00 recebido na conta 4064583487 sem número de militante identificado na narrativa.",
-    localTransactionId: undefined,
-    bankTransactionId: "ABSA-TX-DIRECT-8841",
-    memberId: "m-2",
-    memberName: "Maria Antónia dos Santos",
-    localAmount: 0,
-    bankAmount: 150,
-    localStatus: "Unrecorded",
-    bankStatus: "Booked",
-    transactionDate: "2026-08-16",
-    resolved: false,
-    autoResolvable: true
-  },
-  {
-    id: "disc-103",
-    type: "amount_difference",
-    severity: "low",
-    description: "Diferença cambial/taxa de R5.00 detectada no pagamento de Quotas Anuais (Esperado: R120.00, Creditado: R125.00).",
-    localTransactionId: "p-101",
-    bankTransactionId: "ABSA-TX-p-101",
-    memberId: "m-1",
-    memberName: "Lusimanadio Soki Simão",
-    localAmount: 100,
-    bankAmount: 105,
-    localStatus: "Successful",
-    bankStatus: "Booked",
-    transactionDate: "2026-07-20",
-    resolved: true,
-    resolutionNote: "Ajustado saldo de quotas a crédito do militante (+R5.00).",
-    resolvedAt: "2026-07-21T14:30:00Z",
-    autoResolvable: false
-  }
-];
+let reconciliationDiscrepancies: any[] = [];
 
 function generateAuditReport() {
   const unresolved = reconciliationDiscrepancies.filter(d => !d.resolved);
@@ -4399,7 +3829,7 @@ app.post("/api/vodapay/payments/confirm", requireAuth, (req, res) => {
 
   const paymentLog: PaymentLog = {
     id: newTxId,
-    memberId: memberId || (member ? member.id : "m-1"),
+    memberId: memberId || (member ? member.id : ""),
     amount,
     currency: "ZAR",
     date: new Date().toISOString().split("T")[0],
@@ -4565,64 +3995,10 @@ app.post("/api/vodapay/webhook/notify", (req, res) => {
 // ==================== VODAPAY MERCHANT PORTAL ENDPOINTS ====================
 
 // In-memory payment links store
-const vodapayPaymentLinks: any[] = [
-  {
-    id: "vpl-1",
-    linkCode: "VPL-QUOTA-2026",
-    title: "Liquidação de Quota Anual 2026 com Desconto",
-    amount: 1200,
-    purpose: "Quotas Anuais Antecipadas (VodaPay)",
-    recipientMemberId: "m-1",
-    recipientName: "Comandante António Silva",
-    recipientPhone: "+27 82 459 9012",
-    createdAt: "2026-02-15T09:30:00Z",
-    expiresAt: "2026-12-31T23:59:59Z",
-    status: "ACTIVE",
-    qrUrl: "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=https%3A%2F%2Fvodapay.vodacom.co.za%2Fpay%3Fcode%3DVPL-QUOTA-2026%26amount%3D1200",
-    paymentUrl: "https://vodapay.vodacom.co.za/pay?code=VPL-QUOTA-2026&amount=1200"
-  },
-  {
-    id: "vpl-2",
-    linkCode: "VPL-GALA-DURBAN",
-    title: "Inscrição Gala de Solidariedade Durban 2026",
-    amount: 350,
-    purpose: "Inscrição de Evento / Gala (VodaPay)",
-    recipientMemberId: "m-2",
-    recipientName: "Dra. Maria Esperança Santos",
-    recipientPhone: "+27 83 551 2234",
-    createdAt: "2026-02-18T14:15:00Z",
-    expiresAt: "2026-03-30T23:59:59Z",
-    status: "ACTIVE",
-    qrUrl: "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=https%3A%2F%2Fvodapay.vodacom.co.za%2Fpay%3Fcode%3DVPL-GALA-DURBAN%26amount%3D350",
-    paymentUrl: "https://vodapay.vodacom.co.za/pay?code=VPL-GALA-DURBAN&amount=350"
-  }
-];
+const vodapayPaymentLinks: any[] = [];
 
-// Initial mock settlement batches
-const vodapaySettlementBatches: any[] = [
-  {
-    id: "stl-101",
-    batchNumber: "STL-VPAY-20260218-01",
-    date: "2026-02-18",
-    grossAmount: 4850,
-    feeAmount: 48.50,
-    netAmount: 4801.50,
-    transactionCount: 38,
-    status: "SETTLED",
-    bankReference: "VODAPAY-SETTLE-4064583487-0218"
-  },
-  {
-    id: "stl-102",
-    batchNumber: "STL-VPAY-20260219-01",
-    date: "2026-02-19",
-    grossAmount: 3420,
-    feeAmount: 34.20,
-    netAmount: 3385.80,
-    transactionCount: 26,
-    status: "PROCESSING",
-    bankReference: "VODAPAY-SETTLE-4064583487-0219"
-  }
-];
+// Settlement batches store
+const vodapaySettlementBatches: any[] = [];
 
 // Standee regional offices
 const vodapayStandeeBranches = [
@@ -4811,7 +4187,9 @@ let systemSettings = {
     realtimeCardDispatches: true
   },
   licenseKey: "MPLA-CAPE-OFFICIAL-2026-PROD",
-  licenseExpires: "2030-12-31"
+  licenseExpires: "2030-12-31",
+  auditRetention: "indefinite",
+  backupFrequency: "daily"
 };
 
 let integrations = {
@@ -4992,15 +4370,15 @@ let leadershipMembers = [
 ];
 
 let mapProvinceStats = {
-  "Gauteng": { name: "Província de Gauteng (Joanesburgo / Pretória)", members: "4,850+", caps: 14, projects: "Apoio Consular, Centro de Documentação, Formação Cívico-Patriótica e Apoio Académico" },
-  "Western Cape": { name: "Província do Western Cape (Cidade do Cabo)", members: "3,250+", caps: 9, projects: "Aulas de Língua Portuguesa, Assistência Social, Integração e Apoio Jurídico" },
-  "KwaZulu-Natal": { name: "Província de KwaZulu-Natal (Durban)", members: "1,450+", caps: 5, projects: "Integração Comunitária, Apoio Marítimo, Rede de Estudantes e Apoio Social" },
-  "Eastern Cape": { name: "Província do Eastern Cape (Gqeberha / Port Elizabeth)", members: "890+", caps: 3, projects: "Assistência Social, Atividades Culturais, Desportivas e Ação Humanitária" },
-  "Free State": { name: "Província do Free State (Bloemfontein)", members: "640+", caps: 2, projects: "Núcleos de Base, Apoio Académico Universitário e Solidariedade Social" },
-  "Mpumalanga": { name: "Província de Mpumalanga (Mbombela / Nelspruit)", members: "580+", caps: 2, projects: "Cooperação Transfronteiriça, Formação Comunitária e Cidadania" },
-  "Limpopo": { name: "Província de Limpopo (Polokwane)", members: "510+", caps: 2, projects: "Apoio a Famílias Migrantes, Feiras Culturais e Apoio Cívico" },
-  "North West": { name: "Província do North West (Rustenburg)", members: "530+", caps: 2, projects: "Apoio aos Trabalhadores da Diáspora e Atividades Recreativas" },
-  "Northern Cape": { name: "Província do Northern Cape (Kimberley)", members: "420+", caps: 2, projects: "Apoio Comunitário, Formação e Integração de Novos Militantes" }
+  "Gauteng": { name: "Província de Gauteng (Joanesburgo / Pretória)", members: "0", caps: 0, projects: "Apoio Consular, Centro de Documentação, Formação Cívico-Patriótica e Apoio Académico" },
+  "Western Cape": { name: "Província do Western Cape (Cidade do Cabo)", members: "0", caps: 0, projects: "Aulas de Língua Portuguesa, Assistência Social, Integração e Apoio Jurídico" },
+  "KwaZulu-Natal": { name: "Província de KwaZulu-Natal (Durban)", members: "0", caps: 0, projects: "Integração Comunitária, Apoio Marítimo, Rede de Estudantes e Apoio Social" },
+  "Eastern Cape": { name: "Província do Eastern Cape (Gqeberha / Port Elizabeth)", members: "0", caps: 0, projects: "Assistência Social, Atividades Culturais, Desportivas e Ação Humanitária" },
+  "Free State": { name: "Província do Free State (Bloemfontein)", members: "0", caps: 0, projects: "Núcleos de Base, Apoio Académico Universitário e Solidariedade Social" },
+  "Mpumalanga": { name: "Província de Mpumalanga (Mbombela / Nelspruit)", members: "0", caps: 0, projects: "Cooperação Transfronteiriça, Formação Comunitária e Cidadania" },
+  "Limpopo": { name: "Província de Limpopo (Polokwane)", members: "0", caps: 0, projects: "Apoio a Famílias Migrantes, Feiras Culturais e Apoio Cívico" },
+  "North West": { name: "Província do North West (Rustenburg)", members: "0", caps: 0, projects: "Apoio aos Trabalhadores da Diáspora e Atividades Recreativas" },
+  "Northern Cape": { name: "Província do Northern Cape (Kimberley)", members: "0", caps: 0, projects: "Apoio Comunitário, Formação e Integração de Novos Militantes" }
 };
 
 app.get("/api/admin/website-config", (req, res) => {
@@ -5018,6 +4396,9 @@ app.get("/api/admin/leadership", (req, res) => {
 });
 
 app.put("/api/admin/leadership", requireAdmin, (req, res) => {
+  if (!Array.isArray(req.body)) {
+    return res.status(400).json({ error: "Lista de dirigentes inválida." });
+  }
   leadershipMembers = req.body;
   logAction("Super Admin", "CMS Manager", "Update Leadership", "Updated public executive committee roster.");
   res.json(leadershipMembers);
@@ -5077,54 +4458,9 @@ app.delete("/api/events/:id", requireAdmin, (req, res) => {
 
 // SYSTEM DATABASE CLEANUP & DATA CONSOLIDATION
 function runSystemDatabaseCleanup() {
-  members = members.filter(m => m.isRealData || m.email === "simao.lusimadio@gmail.com" || m.email === "simao.lusimadio@mpla.ao");
-
-  if (!members.find(m => m.email === "simao.lusimadio@gmail.com")) {
-    members.unshift({
-      id: "m-1",
-      membershipNo: "MPLA-DS-2026-0001",
-      fullName: "Lusimanadio Soki Simão",
-      nationalId: "002938471LA042",
-      mobile: "+244 923 112 233",
-      email: "simao.lusimadio@gmail.com",
-      role: "admin",
-      isRealData: true,
-      gender: "Male",
-      dob: "1992-05-14",
-      maritalStatus: "Single",
-      province: "África do Sul",
-      municipality: "Cidade do Cabo",
-      committee: "Comité do MPLA CAPE",
-      branch: "Secção Central do MPLA CAPE",
-      address: "Sede Central do MPLA CAPE",
-      photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&h=400&fit=crop",
-      status: "Active",
-      membershipLevel: "Committee",
-      category: "General",
-      duesStatus: "Up-to-Date",
-      duesBalance: 0,
-      outstandingBalance: 0,
-      digitalCardIssued: true,
-      physicalCardRequested: true,
-      physicalCardStatus: "Collected",
-      physicalCardEstDate: "2026-12-31",
-      registrationDate: new Date().toISOString().slice(0, 10),
-      emergencyContact: { name: "Soki Simão", phone: "+244 923 112 233" },
-      occupation: "Engenheiro de Sistemas",
-      employer: "MPLA CAPE",
-      education: "Licenciatura em Engenharia de Software",
-      leadershipRoles: ["Comissão de Mídia e Tecnologia"],
-      registeredEvents: [],
-      completedCourses: [],
-      votedPolls: {}
-    });
-  }
-
-  logAction("Sistema", "Limpeza Automática", "Purga de Dados Fictícios", "A base de dados do portal foi limpa. Todos os dados fictícios foram purgados.");
+  members = members.filter(m => m.isRealData);
+  logAction("Sistema", "Limpeza Automática", "Purga de Dados Fictícios", "A base de dados do portal foi limpa. Apenas registos reais são mantidos.");
 }
-
-// Execute cleanup on server boot
-runSystemDatabaseCleanup();
 
 app.post("/api/admin/system/cleanup", requireAdmin, (req, res) => {
   runSystemDatabaseCleanup();
@@ -5229,15 +4565,34 @@ app.put("/api/system/integrations", requireAdmin, (req, res) => {
 
 app.post("/api/system/backup", requireAdmin, (req, res) => {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupFile = `MPLA-BACKUP-${timestamp}-SECURE.zip`;
-  logAction("Super Admin", "System Administration", "Manual Backup", `Triggered encrypted system state snapshot: ${backupFile}`);
+  const backupFile = `MPLA-BACKUP-${timestamp}.json`;
+  const snapshot = {
+    exportedAt: new Date().toISOString(),
+    membersCount: members.length,
+    logsCount: auditLogs.length,
+    members: members.map(({ passwordHash: _ph, virtualCardCvv: _cvv, ...safe }) => safe),
+    announcements,
+    events,
+    tickets: supportTickets,
+    payments: paymentLogs,
+    inventory: inventoryStats,
+    auditLogs
+  };
+  const serialized = JSON.stringify(snapshot, null, 2);
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  const sizeFormatted = bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+    : `${(bytes / 1024).toFixed(1)} KB`;
+
+  logAction("Super Admin", "System Administration", "Manual Backup", `Generated system state snapshot: ${backupFile} (${sizeFormatted})`);
   res.json({
     success: true,
     backupFile,
-    size: "48.2 MB",
+    size: sizeFormatted,
     logsCount: auditLogs.length,
     membersCount: members.length,
-    timestamp: new Date().toISOString()
+    timestamp: snapshot.exportedAt,
+    snapshot
   });
 });
 
@@ -5692,55 +5047,21 @@ app.post("/api/ai/analyze", requireAdmin, async (req, res) => {
   const gemini = getGeminiClient();
 
   if (!gemini) {
-    // High-fidelity fallback simulating deep AI checks
-    if (type === "duplicate") {
+    if (type === "summary") {
       return res.json({
-        result: [
-          {
-            memberA: { id: "m-3", name: "Thabo Mbeki Jr", ID: "9901015091234", email: "thabo.mbeki@gmail.com" },
-            memberB: { id: "m-4", name: "T. Mbeki Jr", ID: "9901015091234", email: "thabo.duplicate@gmail.com" },
-            confidence: 0.98,
-            reason: "Identical National ID numbers and matching phone numbers. Highly likely a duplicate registration."
-          }
-        ]
+        result: `Total de militantes registados: ${members.length}. Comunicados: ${announcements.length}. Eventos: ${events.length}. Pedidos de suporte abertos: ${supportTickets.filter(t => t.status === "Open").length}.`
       });
-    } else if (type === "anomaly") {
-      return res.json({
-        result: [
-          {
-            type: "Duplicate ID Submission",
-            severity: "High",
-            member: "T. Mbeki Jr",
-            details: "Signed up with the exact National ID as 'Thabo Mbeki Jr' but used a different email, indicating registration bypass."
-          },
-          {
-            type: "Address Variance",
-            severity: "Low",
-            member: "Johan de Wet",
-            details: "User profile listed in Free State, but logging IP matches Gauteng, ZA proxy subnet."
-          }
-        ]
-      });
-    } else if (type === "summary") {
-      return res.json({
-        result: "The platform shows strong engagement with active profiles registered. Card production is currently running efficiently, with duplicate registration checks performing as expected."
-      });
-    } else if (type === "sentiment") {
-      return res.json({
-        result: [
-          { ticketId: "TKT-1082", sentiment: "Neutral / Objective", rating: 65, alert: "Member updated residence. Card is printing." },
-          { ticketId: "TKT-1083", sentiment: "Mildly Annoyed", rating: 40, alert: "Member noticed minor name misspelling on digital profile." }
-        ]
-      });
-    } else if (type === "forecast") {
+    }
+    if (type === "forecast") {
       return res.json({
         result: {
-          predictedGrowthMonth: "+14.5%",
-          estimatedStockRunout: "85 days",
-          criticalAction: "Order thermal ink ribbons by August 15th to maintain zero-delay physical card delivery."
+          predictedGrowthMonth: "N/D",
+          estimatedStockRunout: "N/D",
+          criticalAction: "Configure a chave de IA (Gemini) para gerar previsões com base em dados reais."
         }
       });
     }
+    return res.json({ result: [] });
   }
 
   try {
@@ -5854,88 +5175,9 @@ let newsCache: { timestamp: number; data: any } | null = null;
 // REAL-TIME NEWS ABOUT ANGOLA AND MPLA WITH GOOGLE SEARCH GROUNDING
 app.get("/api/news/gemini", async (req, res) => {
   const fallbackData = {
-    ticker_pt: "• IX Congresso Ordinário do MPLA agendado para 9-10 de Dezembro de 2026 em Luanda • João Lourenço formaliza recandidatura à liderança do partido • Comité do MPLA na África do Sul reforça assistência à regularização documental e emissão de cartões • Angola destaca na 81ª AG da ONU parcerias estratégicas na SADC e Corredor do Lobito • JMPLA e OMA expandem acções sociais na diáspora",
-    ticker_en: "• MPLA's 9th Ordinary Congress scheduled for December 9-10, 2026 in Luanda • João Lourenço formalizes re-election bid for party leadership • MPLA South Africa Committee strengthens document regularization and member card services • Angola highlights SADC trade partnerships and Lobito Corridor at 81st UN General Assembly • JMPLA and OMA expand diaspora social programs",
-    articles: [
-      {
-        title_pt: "Convocação Oficial do IX Congresso Ordinário do MPLA: Renovação de Mandatos e Rumo a 2027",
-        title_en: "Official Call for MPLA's 9th Ordinary Congress: Mandate Renewal and Roadmap to 2027",
-        desc_pt: "O Bureau Político e o Comité Central confirmaram o IX Congresso Ordinário para 9 e 10 de Dezembro de 2026 em Luanda, reunindo mais de 3.000 delegados sob o lema 'MPLA – Compromisso com o Povo, Confiança no Futuro'.",
-        desc_en: "The Political Bureau and Central Committee confirmed the 9th Ordinary Congress for December 9-10, 2026 in Luanda, gathering over 3,000 delegates under the motto 'MPLA – Commitment to the People, Trust in the Future'.",
-        category_pt: "CONGRESSO NACIONAL",
-        category_en: "NATIONAL CONGRESS",
-        date: "28 Set 2026",
-        readTime: "5 min read",
-        image: "/src/assets/images/IMG_6400.JPG",
-        content_pt: "O Comité Central do MPLA anunciou formalmente a realização do seu IX Congresso Ordinário para os dias 9 e 10 de Dezembro de 2026, na capital do país, Luanda. Com a presença estimada de cerca de 3.000 delegados oriundos das 18 províncias angolanas e das diversas estruturas partidárias na diáspora internacional, o congresso terá como lema 'MPLA – Compromisso com o Povo, Confiança no Futuro'.\n\nEntre os marcos deste conclave decisivo destaca-se a garantia estabelecida pela direção partidária de que pelo menos 15% dos membros do futuro Comité Central serão integrados diretamente a partir das organizações de base. As conferências municipais e provinciais, incluindo a 14ª Conferência Provincial Ordinária de Luanda, marcam a renovação democrática e a consolidação programática com vista aos grandes desafios sociais, económicos e políticos de Angola.",
-        content_en: "The MPLA Central Committee formally announced its 9th Ordinary Congress for December 9-10, 2026, in the capital city of Luanda. Bringing together approximately 3,000 delegates representing all 18 Angolan provinces and overseas diaspora structures, the congress is convened under the motto 'MPLA – Commitment to the People, Trust in the Future'.\n\nA central innovation is the directive ensuring that at least 15% of the next Central Committee will be elected directly from grassroots party branches. Municipal and provincial conferences—including the 14th Luanda Provincial Conference—reinforce democratic renewal and programmatic cohesion as the party shapes Angola's socio-economic and political priorities."
-      },
-      {
-        title_pt: "João Lourenço Valida Recandidatura à Liderança do MPLA com Mais de 11 Mil Subscrições",
-        title_en: "João Lourenço Formalizes Re-Election Bid for MPLA Presidency Backed by 11,000 Signatures",
-        desc_pt: "Com ampla sustentação das estruturas provinciais e das bases militantes, o Presidente do partido formalizou a recandidatura com foco na estabilidade governativa e diversificação produtiva.",
-        desc_en: "Backed by broad provincial endorsement and grassroots party members, the Party President formalized his re-election candidacy focusing on institutional stability and productive diversification.",
-        category_pt: "LIDERANÇA",
-        category_en: "LEADERSHIP",
-        date: "26 Set 2026",
-        readTime: "4 min read",
-        image: "/src/assets/images/Comitee.jpg",
-        content_pt: "A Comissão Nacional de Mandatos validou formalmente a candidatura de João Lourenço à presidência do MPLA para o próximo mandato, após a verificação rigorosa de mais de 11.000 assinaturas subscritas por militantes de todo o território nacional e das estruturas na diáspora.\n\nAo reafirmar a sua determinação em continuar a liderar a força política histórica de Angola, João Lourenço sublinhou a prioridade de preservar a coesão interna do partido, aprofundar as reformas económicas estruturais e acelerar o desenvolvimento de infraestruturas essenciais para a melhoria do nível de vida das populações.",
-        content_en: "The National Mandates Commission officially validated João Lourenço's candidacy for the MPLA presidency for the forthcoming term, following the rigorous verification of more than 11,000 member endorsements nationwide and across foreign branches.\n\nReaffirming his commitment to guiding Angola's leading political movement, João Lourenço highlighted the preservation of internal cohesion, deepening structural economic reforms, and accelerating critical infrastructure development to enhance citizens' quality of life."
-      },
-      {
-        title_pt: "Comité do MPLA na África do Sul Realiza Conferência de Balanço e Reforça Apoio Consular à Comunidade",
-        title_en: "MPLA Committee in South Africa Holds Review Conference and Expands Consular Community Support",
-        desc_pt: "Reunião plenária em Joanesburgo e Cidade do Cabo estrutura novas medidas para regularização documental, emissão do cartão digital e assistência a famílias e estudantes angolanos.",
-        desc_en: "Plenary assembly across Johannesburg and Cape Town sets out key initiatives for residence visa regularizations, digital member card rollouts, and student assistance.",
-        category_pt: "DIÁSPORA SADC",
-        category_en: "SADC DIASPORA",
-        date: "22 Set 2026",
-        readTime: "4 min read",
-        image: "/src/assets/images/IMG_6401.JPG",
-        content_pt: "A Comunidade Angolana e o Comité do MPLA na África do Sul realizaram a sua V Conferência Ordinária de Balanço e Renovação de Mandatos, coordenada em articulação direta com a representação do Bureau Político do Comité Central para a Diáspora. A conferência elegeu os novos corpos diretivos e estabeleceu as metas prioritárias de apoio cívico.\n\nEntre as decisões centrais figura a criação de um gabinete permanente de auxílio à regularização de autorizações de residência e vistos sul-africanos, em estreita colaboração com os Consulados Gerais de Joanesburgo e da Cidade do Cabo, além do lançamento massivo da emissão do novo Cartão Digital de Militante com validação biométrica.",
-        content_en: "The Angolan Community and MPLA Committee in South Africa held their 5th Ordinary Review and Mandate Renewal Conference, coordinated directly with the Central Committee Political Bureau Diaspora Oversight Group. The conference elected new leadership bodies and established priority targets for civic support.\n\nKey resolutions include creating a permanent desk to facilitate South African residence permits and visa paperwork in close partnership with the Consulates General in Johannesburg and Cape Town, alongside deploying the new Digital Membership Card with secure verification."
-      },
-      {
-        title_pt: "Diplomacia Económica: Angola Defende na 81ª Assembleia Geral da ONU Parcerias na SADC e Corredor do Lobito",
-        title_en: "Economic Diplomacy: Angola Advocates at 81st UN General Assembly for SADC Trade and Lobito Corridor",
-        desc_pt: "Em Nova Iorque, a representação angolana apelou à reforma da arquitetura financeira internacional e destacou os corredores ferroviários como motor de integração da África Austral.",
-        desc_en: "In New York, the Angolan representation called for international financial architecture reform and highlighted railway corridors as catalysts for Southern African integration.",
-        category_pt: "RELAÇÕES EXTERNAS",
-        category_en: "EXTERNAL RELATIONS",
-        date: "20 Set 2026",
-        readTime: "4 min read",
-        image: "/src/assets/images/mpla_supporters_background_1784328681804.jpg",
-        content_pt: "Durante o debate geral da 81ª Sessão da Assembleia Geral das Nações Unidas em Nova Iorque, a diplomacia de Angola enfatizou a necessidade imperativa de mecanismos de financiamento mais justos e acessíveis para as economias emergentes do continente africano.\n\nFoi sublinhado o papel estruturante de Angola como ponte comercial e logística da SADC, com destaque para a modernização do Corredor do Lobito, que liga o Oceano Atlântico ao cinturão mineiro da RDC e Zâmbia, potenciando oportunidades conjuntas de investimento com a África do Sul e outros parceiros estratégicos.",
-        content_en: "Addressing the General Debate of the 81st UN General Assembly in New York, Angolan diplomacy emphasized the urgent necessity for more equitable and accessible financing mechanisms tailored to African developing economies.\n\nAngola's pivotal role as a commercial and logistics gateway for SADC was underscored, drawing attention to the modernization of the Lobito Corridor connecting the Atlantic Ocean to the regional copperbelt, unlocking bilateral investment synergies with South Africa and international partners."
-      },
-      {
-        title_pt: "JMPLA e OMA Dinamizam Fórum de Empreendedorismo Juvenil e Assistência Social em Gauteng",
-        title_en: "JMPLA and OMA Launch Youth Entrepreneurship and Social Support Forum in Gauteng",
-        desc_pt: "Dezenas de estudantes e jovens profissionais participaram no ciclo de debates sobre inserção no mercado de trabalho sul-africano e projectos de desenvolvimento comunitário.",
-        desc_en: "Dozens of students and young professionals participated in dialogue sessions addressing career access in South Africa and grassroots community development.",
-        category_pt: "JUVENTUDE & OMA",
-        category_en: "YOUTH & OMA",
-        date: "15 Set 2026",
-        readTime: "3 min read",
-        image: "/src/assets/images/PPT.jpeg",
-        content_pt: "As organizações de massa do MPLA na África do Sul (JMPLA e OMA) uniram esforços para realizar uma jornada multidisciplinar em Joanesburgo voltada para o empoderamento económico e cívico da juventude angolana residente no país.\n\nO encontro abordou estratégias práticas de validação de diplomas académicos nas universidades sul-africanas, criação de cooperativas juvenis de serviços digitais e campanhas solidárias para amparar famílias vulneráveis em situação de emergência habitacional e alimentar.",
-        content_en: "The mass organizations of the MPLA in South Africa (JMPLA and OMA) joined forces in Johannesburg to hold a multi-faceted summit dedicated to the civic and economic empowerment of the resident Angolan youth.\n\nThe forum examined practical strategies for foreign academic degree equivalencies in South African tertiary institutions, establishing youth service cooperatives, and grassroots solidarity campaigns aiding vulnerable families with shelter and food security."
-      },
-      {
-        title_pt: "MPLA e ANC Reafirmam Aliança Histórica e Compromisso com a Estabilidade na Região Austral",
-        title_en: "MPLA and ANC Reaffirm Historic Alliance and Mutual Commitment to Southern African Stability",
-        desc_pt: "Delegações partidárias de Angola e da África do Sul reuniram-se para estreitar os laços de fraternidade política e coordenação regional na SADC.",
-        desc_en: "Party delegations from Angola and South Africa met to strengthen fraternal political bonds and regional coordination across the SADC block.",
-        category_pt: "COOPERAÇÃO BILATERAL",
-        category_en: "BILATERAL COOPERATION",
-        date: "08 Set 2026",
-        readTime: "3 min read",
-        image: "/src/assets/images/IMG_6218.JPG",
-        content_pt: "Representantes do MPLA e do African National Congress (ANC) reiteraram a profundidade das relações históricas que unem os dois movimentos de libertação desde a luta comum contra o regime do apartheid e o colonialismo na África Austral.\n\nO encontro enfatizou a importância da concertação política contínua para assegurar a paz na República Democrática do Congo e em Cabo Delgado, bem como o incremento do intercâmbio comercial e da livre circulação segura de cidadãos no espaço regional.",
-        content_en: "Delegations from the MPLA and the African National Congress (ANC) reaffirmed their deep historical partnership rooted in their shared struggle against apartheid and colonialism across Southern Africa.\n\nThe meeting highlighted continuous political consultations to foster peace in the DRC and Cabo Delgado, while advancing cross-border commerce and safe mobility for citizens throughout the region."
-      }
-    ]
+    ticker_pt: "",
+    ticker_en: "",
+    articles: []
   };
 
   // Check 30-minute cache first

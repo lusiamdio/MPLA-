@@ -2905,118 +2905,9 @@ function LearningCentreView({ member, courses, onCompleteCourse }: { member: Mem
 
   const activeCourse = courses.find(c => c.id === activeCourseId);
 
-  // Default fallback data for Pilar V and Academy multimedia & materials
-  const fallbackMaterials = [
-    {
-      title: "Estatutos Consolidados do MPLA (Edição Diáspora 2026)",
-      type: "Estatutos & Regulamentos",
-      format: "PDF",
-      url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      size: "4.2 MB",
-      category: "Doutrina",
-      description: "Texto oficial consolidado dos Estatutos do Partido, definindo direitos, deveres, disciplina e princípios de organização partidária."
-    },
-    {
-      title: "Cartilha de Cidadania & Apoio Consular na África do Sul",
-      type: "Manual Prático",
-      format: "PDF",
-      url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      size: "2.8 MB",
-      category: "Comunidade",
-      description: "Guia completo de regularização migratória, emissão de documentos consulares angolanos, registo civil e integração socioeconómica."
-    },
-    {
-      title: "Compêndio de Discursos Fundamentais dos Líderes do MPLA",
-      type: "Antologia Histórica",
-      format: "E-Book",
-      url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      size: "6.1 MB",
-      category: "História",
-      description: "Coletânea dos pronunciamentos mais marcantes dos Presidentes Agostinho Neto, José Eduardo dos Santos e João Lourenço."
-    },
-    {
-      title: "Caderno de Liderança de Quadros & Gestão de Estruturas",
-      type: "Caderno Técnico",
-      format: "PDF",
-      url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      size: "3.5 MB",
-      category: "Liderança",
-      description: "Metodologias de gestão de CAPs, elaboração de relatórios, técnicas de moderação de assembleias e protocolo político."
-    },
-    {
-      title: "Pacote de Pílulas de Conhecimento para WhatsApp (Edição 2026)",
-      type: "Infográficos & Microformação",
-      format: "ZIP / Imagens",
-      url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      size: "8.7 MB",
-      category: "Microlearning",
-      description: "Conjunto de 12 infográficos oficiais e cartões visuais optimizados para difusão pedagógica em grupos e redes sociais."
-    },
-    {
-      title: "Guia Passo-a-Passo do Cartão Digital & Certificação",
-      type: "Tutorial Ilustrado",
-      format: "PDF",
-      url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      size: "1.9 MB",
-      category: "Tecnologia",
-      description: "Instruções com capturas de ecrã para validar o cartão de membro com QR Code e solicitar o Certificado Oficial de Mérito."
-    }
-  ];
+  const fallbackMaterials: any[] = [];
 
-  const fallbackClasses = [
-    {
-      id: "class-1",
-      title: "Aula Magna: História da Luta de Libertação e a Diáspora Africana",
-      date: "15 de Janeiro de 2026",
-      speaker: "Comitê Central • Direcção de Formação Ideológica",
-      topic: "História & Fundação",
-      duration: "58 minutos",
-      youtubeId: "dQw4w9WgXcQ",
-      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-      slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      summary: "Análise profunda das origens do nacionalismo angolano, o papel decisivo da diáspora africana nos países da Linha da Frente e as etapas históricas da fundação do MPLA."
-    },
-    {
-      id: "class-2",
-      title: "Seminário Especial: Estatutos do Partido, Direitos e Disciplina Militante",
-      date: "28 de Fevereiro de 2026",
-      speaker: "Comissão de Auditoria, Ética e Disciplina Partidária",
-      topic: "Estatutos & Ética",
-      duration: "1h 12m",
-      youtubeId: "dQw4w9WgXcQ",
-      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-      slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      summary: "Estudo comparado dos direitos e deveres dos militantes no exterior, processo de auscultação democrática interna, pagamento de quotas e disciplina partidária."
-    },
-    {
-      id: "class-3",
-      title: "Conferência: Relações Bilaterais Angola — África do Sul e a Diáspora na SADC",
-      date: "12 de Março de 2026",
-      speaker: "Secretariado para as Questões da Comunidade & Relações Externas",
-      topic: "Diplomacia & SADC",
-      duration: "1h 05m",
-      youtubeId: "dQw4w9WgXcQ",
-      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-      slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      summary: "Panorâmica da cooperação estratégica entre Luanda e Pretória, acordos de mobilidade, integração de estudantes e trabalhadores e protecção da comunidade."
-    },
-    {
-      id: "class-4",
-      title: "Masterclass: Liderança, Comunicação Responsável e Combate à Desinformação",
-      date: "02 de Abril de 2026",
-      speaker: "Secretariado para Informação, Propaganda e Formação Militante",
-      topic: "Comunicação Digital",
-      duration: "48 minutos",
-      youtubeId: "dQw4w9WgXcQ",
-      youtubeUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      recordingUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-      slidesUrl: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-      summary: "Práticas modernas de oratória, criação de mensagens pedagógicas (pílulas de conhecimento), combate a notícias falsas nas redes e postura do militante online."
-    }
-  ];
+  const fallbackClasses: any[] = [];
 
   const fallbackSocial = [
     {
@@ -3790,11 +3681,17 @@ function LearningCentreView({ member, courses, onCompleteCourse }: { member: Mem
                         <Laptop className="w-4 h-4 text-[#C8102E]" />
                         Arquivo de Aulas Anteriores & Masterclasses Gravadas
                       </h4>
-                      <span className="text-[10px] font-mono text-slate-400">4 Sessões Disponíveis</span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {(activeCourse.previousClasses?.length || fallbackClasses.length)} Sessões Disponíveis
+                      </span>
                     </div>
 
                     <div className="space-y-3">
-                      {(activeCourse.previousClasses && activeCourse.previousClasses.length > 0 ? activeCourse.previousClasses : fallbackClasses).map((cls) => (
+                      {(activeCourse.previousClasses && activeCourse.previousClasses.length > 0 ? activeCourse.previousClasses : fallbackClasses).length === 0 ? (
+                        <div className="p-6 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-500">
+                          Ainda não existem aulas gravadas publicadas para este pilar.
+                        </div>
+                      ) : (activeCourse.previousClasses && activeCourse.previousClasses.length > 0 ? activeCourse.previousClasses : fallbackClasses).map((cls) => (
                         <div key={cls.id} className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 hover:border-slate-300 transition">
                           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                             <div className="flex items-center gap-2">
@@ -3892,67 +3789,8 @@ function LearningCentreView({ member, courses, onCompleteCourse }: { member: Mem
                       </a>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {[
-                        {
-                          title: "Discurso Inaugural da Academia Política na África do Sul",
-                          duration: "42 min",
-                          views: "1.4k visualizações",
-                          url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
-                          speaker: "Primeiro Secretário do Comité"
-                        },
-                        {
-                          title: "Documentário: O Papel da Diáspora Angolana na SADC",
-                          duration: "35 min",
-                          views: "2.1k visualizações",
-                          url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
-                          speaker: "Comissão de História Partidária"
-                        },
-                        {
-                          title: "Guia Visual: Como Utilizar o Portal Digital do Militante",
-                          duration: "18 min",
-                          views: "3.8k visualizações",
-                          url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
-                          speaker: "Secretariado para Informação e Mídia Digital"
-                        },
-                        {
-                          title: "Webinar Plenário: Direitos Cívicos e Apoio Consular na Diáspora",
-                          duration: "52 min",
-                          views: "980 visualizações",
-                          url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
-                          speaker: "Secretariado para Questões da Comunidade"
-                        }
-                      ].map((vid, vIdx) => (
-                        <div key={vIdx} className="p-3.5 bg-slate-900 text-white rounded-xl flex flex-col justify-between space-y-3 border border-slate-800 hover:border-red-600/50 transition group">
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                              <span className="flex items-center gap-1 text-red-400 font-bold">
-                                <Youtube className="w-3.5 h-3.5 text-red-500" /> YouTube Oficial
-                              </span>
-                              <span>{vid.duration}</span>
-                            </div>
-                            <h5 className="font-bold text-xs text-white group-hover:text-amber-300 transition leading-snug">
-                              {vid.title}
-                            </h5>
-                            <p className="text-[10px] text-slate-400">
-                              Prelector / Responsável: {vid.speaker}
-                            </p>
-                          </div>
-
-                          <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
-                            <span className="text-[10px] font-mono text-slate-500">{vid.views}</span>
-                            <a
-                              href={vid.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold rounded-lg transition flex items-center gap-1"
-                            >
-                              <Play className="w-2.5 h-2.5 fill-current" />
-                              <span>Assistir no YouTube</span>
-                            </a>
-                          </div>
-                        </div>
-                      ))}
+                    <div className="p-6 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-500">
+                      Nenhum vídeo oficial do YouTube foi publicado ainda. Acompanhe o canal oficial do Comité para futuras transmissões.
                     </div>
                   </div>
                 )}
@@ -3969,7 +3807,11 @@ function LearningCentreView({ member, courses, onCompleteCourse }: { member: Mem
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {(activeCourse.extraMaterials && activeCourse.extraMaterials.length > 0 ? activeCourse.extraMaterials : fallbackMaterials).map((mat, mIdx) => (
+                      {(activeCourse.extraMaterials && activeCourse.extraMaterials.length > 0 ? activeCourse.extraMaterials : fallbackMaterials).length === 0 ? (
+                        <div className="sm:col-span-2 p-6 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-500">
+                          Ainda não existem materiais extra publicados para este pilar.
+                        </div>
+                      ) : (activeCourse.extraMaterials && activeCourse.extraMaterials.length > 0 ? activeCourse.extraMaterials : fallbackMaterials).map((mat, mIdx) => (
                         <div key={mIdx} className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between space-y-3 hover:border-slate-300 hover:bg-white transition">
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
@@ -4392,14 +4234,19 @@ function LearningCentreView({ member, courses, onCompleteCourse }: { member: Mem
 
             {/* Video Player */}
             <div className="aspect-video bg-black rounded-xl overflow-hidden relative border border-slate-800 flex items-center justify-center">
-              <video
-                controls
-                className="w-full h-full object-cover"
-                src={activeVideoModal.recordingUrl || "https://www.w3schools.com/html/mov_bbb.mp4"}
-                poster="https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=1200&q=80"
-              >
-                O seu navegador não suporta reprodução directa de vídeo.
-              </video>
+              {activeVideoModal.recordingUrl ? (
+                <video
+                  controls
+                  className="w-full h-full object-cover"
+                  src={activeVideoModal.recordingUrl}
+                >
+                  O seu navegador não suporta reprodução directa de vídeo.
+                </video>
+              ) : (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  Gravação de vídeo indisponível de momento.
+                </div>
+              )}
             </div>
 
             <div className="space-y-2 text-xs">
@@ -4572,20 +4419,10 @@ function MessagesMessengerView({ member }: { member: Member }) {
     const newMsg = { sender: "member", name: member.fullName, text: typedMessage, time: "Agora" };
     setMessages([...messages, newMsg]);
     setTypedMessage("");
-
-    // Secretariado automatic acknowledgment
-    setTimeout(() => {
-      setMessages(prev => [
-        ...prev,
-        { sender: "officer", name: `Secretário do Comité ${member.committee}`, text: `Saudações camarada ${member.fullName}. Recebemos a sua mensagem e responderemos em breve.`, time: "Agora" }
-      ]);
-    }, 1200);
   };
 
   const handleStartChat = () => {
-    setMessages([
-      { sender: "officer", name: `Secretário do Comité ${member.committee}`, text: `Olá camarada ${member.fullName}, seja bem-vindo ao canal de mensagens directas da Direcção do MPLA. Como podemos ajudar hoje?`, time: "Agora" }
-    ]);
+    setMessages([]);
   };
 
   useEffect(() => {
@@ -5100,10 +4937,27 @@ function CommitteeDetailsView({ member, announcements }: { member: Member, annou
           </div>
 
           <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl flex flex-col justify-between text-xs space-y-2">
-            <div className="space-y-1">
-              <span className="text-[10px] font-mono font-bold uppercase text-slate-400">Canal Institucional Central</span>
+            <div className="space-y-1.5">
+              <span className="text-[10px] font-mono font-bold uppercase text-slate-400">Canais Institucionais Oficiais</span>
               <p className="font-bold text-slate-800">Secretariado Executivo</p>
-              <p className="text-[11px] text-slate-500 font-mono">secretariado@mpla-africadosul.org</p>
+              <div className="space-y-1 text-[11px] font-mono text-slate-600">
+                <a href="mailto:secretariado@mplaafricadosul.co.za" className="flex items-center gap-1.5 hover:text-[#C8102E] hover:underline break-all">
+                  <Mail className="w-3.5 h-3.5 text-[#C8102E] shrink-0" />
+                  <span>secretariado@mplaafricadosul.co.za</span>
+                </a>
+                <a href="mailto:dip@mplaafricadosul.co.za" className="flex items-center gap-1.5 hover:text-[#C8102E] hover:underline break-all">
+                  <Mail className="w-3.5 h-3.5 text-[#C8102E] shrink-0" />
+                  <span>dip@mplaafricadosul.co.za</span>
+                </a>
+                <a href="mailto:communidade@mplaafricadosul.co.za" className="flex items-center gap-1.5 hover:text-[#C8102E] hover:underline break-all">
+                  <Mail className="w-3.5 h-3.5 text-[#C8102E] shrink-0" />
+                  <span>communidade@mplaafricadosul.co.za</span>
+                </a>
+                <a href="mailto:francisco.carlos@mplaafricadosul.co.za" className="flex items-center gap-1.5 hover:text-[#C8102E] hover:underline break-all">
+                  <Mail className="w-3.5 h-3.5 text-[#C8102E] shrink-0" />
+                  <span>francisco.carlos@mplaafricadosul.co.za</span>
+                </a>
+              </div>
             </div>
             <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px] font-mono text-[#C8102E] font-bold">
               <span>+27 82 555 9011</span>

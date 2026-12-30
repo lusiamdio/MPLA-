@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { 
   Member, Announcement, PartyEvent, LearningCourse, 
   SupportTicket, ChatChannel, SystemAuditLog, InventoryStats,
-  AdminNotification
+  AdminNotification, PaymentLog
 } from "./types";
 
 // Import custom components
@@ -25,6 +25,8 @@ import PublicWebsite from "./components/PublicWebsite";
 import CardVerificationScanner from "./components/CardVerificationScanner";
 import { LOCAL_MPLA_PARTY_LOGO } from "./images";
 import { apiFetch, authHeaders, setAuthToken } from "./utils/safeFetch";
+import { showToast } from "./lib/notifications";
+import { getInitials } from "./utils/htmlEscape";
 
 import { 
   Award, ShieldCheck, User, Sparkles, LogOut, CheckCircle2, 
@@ -41,6 +43,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<"website" | "auth">("website");
   const [authInitialMode, setAuthInitialMode] = useState<"signin" | "signup">("signin");
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [previewPublicSite, setPreviewPublicSite] = useState(false);
 
   // Global Role / Portal Selection
   const [currentPortal, setCurrentPortal] = useState<"member" | "admin">("member");
@@ -69,54 +72,44 @@ export default function App() {
   const [leadership, setLeadership] = useState<LeadershipMember[]>([]);
   const [mapStats, setMapStats] = useState<Record<string, MapProvinceStat>>({});
 
-  // Mock Global State representing our in-memory database
+  // Active authenticated member state (populated on login / session restore)
   const [member, setMember] = useState<Member>({
-    id: "m-1",
-    membershipNo: "MP-2026-2243",
-    fullName: "Simao",
-    nationalId: "9603125089081",
-    mobile: "+27 82 123 4567",
-    email: "simao.lusimadio@gmail.com",
-    dob: "1996-03-12",
-    gender: "Male",
+    id: "",
+    membershipNo: "",
+    fullName: "",
+    nationalId: "",
+    mobile: "",
+    email: "",
+    dob: "",
+    gender: "Other",
     maritalStatus: "Single",
     emergencyContact: {
-      name: "Maria Lusimadio",
-      phone: "+27 82 987 6543"
+      name: "",
+      phone: ""
     },
-    occupation: "Software Engineer",
-    employer: "Tech Corp",
-    education: "BSc Computer Science",
-    province: "Gauteng",
-    municipality: "City of Johannesburg",
-    committee: "Ward 117 Local Committee",
+    occupation: "",
+    employer: "",
+    education: "",
+    province: "",
+    municipality: "",
+    committee: "",
     category: "General",
     membershipLevel: "Standard",
-    leadershipRoles: ["Ward Representative", "Campaign Captain"],
-    registrationDate: "2021-04-12",
-    photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop",
-    status: "Active",
-    outstandingBalance: 120,
-    paymentHistory: [
-      { id: "tx_1", date: "2026-01-05", amount: 120, purpose: "Annual Membership Subscription 2026", status: "Paid" },
-      { id: "tx_2", date: "2025-01-10", amount: 100, purpose: "Annual Membership Subscription 2025", status: "Paid" }
-    ],
-    completedCourses: ["pilar-1"],
-    physicalCardStatus: "Approved",
-    physicalCardEstDate: "2026-07-25",
-    registeredEvents: ["e-2"],
-    votedPolls: { "p-1": "Strongly Agree" },
-    bio: "Militante ativo do MPLA empenhado no desenvolvimento tecnológico, inclusão cívica e fortalecimento da comunidade angolana na África do Sul.",
-    skills: ["Liderança Comunitária", "Desenvolvimento Web", "Comunicação Estratégica", "Mobilização de Quadros"],
-    interests: ["Tecnologia & Inovação", "Ação Social Comunitária", "Juventude & Formação Política", "Relações Diplomáticas"],
-    socialLinks: {
-      linkedin: "https://linkedin.com/in/simao-lusimadio",
-      twitter: "https://x.com/simao_mpla",
-      facebook: "https://facebook.com/simao.lusimadio",
-      instagram: "https://instagram.com/simao.lusimadio",
-      github: "https://github.com/simao-lusimadio",
-      website: "https://simaolusimadio.org"
-    },
+    leadershipRoles: [],
+    registrationDate: "",
+    photo: "",
+    status: "Pending Verification",
+    outstandingBalance: 0,
+    paymentHistory: [],
+    completedCourses: [],
+    physicalCardStatus: "Submitted",
+    physicalCardEstDate: "",
+    registeredEvents: [],
+    votedPolls: {},
+    bio: "",
+    skills: [],
+    interests: [],
+    socialLinks: {},
     visibilitySettings: {
       bio: "public",
       skills: "public",
@@ -137,13 +130,15 @@ export default function App() {
   const [chatChannels, setChatChannels] = useState<ChatChannel[]>([]);
   const [auditLogs, setAuditLogs] = useState<SystemAuditLog[]>([]);
   const [adminNotifications, setAdminNotifications] = useState<AdminNotification[]>([]);
+  const [payments, setPayments] = useState<PaymentLog[]>([]);
+  const [previewMemberId, setPreviewMemberId] = useState<string>("");
   const [inventory, setInventory] = useState<InventoryStats>({
-    blankCards: 4820,
-    printersStatus: 'Online',
-    inkPercent: 78,
-    ribbonPercent: 62,
-    packagingEnvelopes: 12050,
-    holograms: 4200
+    blankCards: 0,
+    printersStatus: 'Offline',
+    inkPercent: 0,
+    ribbonPercent: 0,
+    packagingEnvelopes: 0,
+    holograms: 0
   });
 
   // Safe JSON response parser guarding against HTML fallbacks and syntax errors
@@ -174,7 +169,7 @@ export default function App() {
 
       const [
         resM, resA, resE, resC, resP, resT, resCh, resL, resI, resN,
-        resW, resLdr, resMap
+        resW, resLdr, resMap, resPay
       ] = await Promise.all([
         apiFetch("/api/members", { headers: reqHeaders }),
         apiFetch("/api/announcements", { headers: reqHeaders }),
@@ -188,7 +183,8 @@ export default function App() {
         apiFetch("/api/admin/notifications", { headers: reqHeaders }),
         apiFetch("/api/admin/website-config", { headers: reqHeaders }),
         apiFetch("/api/admin/leadership", { headers: reqHeaders }),
-        apiFetch("/api/admin/map-stats", { headers: reqHeaders })
+        apiFetch("/api/admin/map-stats", { headers: reqHeaders }),
+        isAuthenticated ? apiFetch("/api/payments", { headers: reqHeaders }) : Promise.resolve(new Response("[]", { headers: { "Content-Type": "application/json" } }))
       ]);
 
       const dataM = await safeParse<Member[]>(resM, []);
@@ -204,12 +200,13 @@ export default function App() {
       const dataW = await safeParse<WebsiteCMSConfig | null>(resW, null);
       const dataLdr = await safeParse<LeadershipMember[] | null>(resLdr, null);
       const dataMap = await safeParse<Record<string, MapProvinceStat> | null>(resMap, null);
+      const dataPay = await safeParse<PaymentLog[]>(resPay, []);
 
       if (dataW) setWebsiteConfig(dataW);
       if (dataLdr && Array.isArray(dataLdr)) setLeadership(dataLdr);
       if (dataMap && typeof dataMap === "object") setMapStats(dataMap);
 
-      if (Array.isArray(dataM) && dataM.length > 0) {
+      if (resM.ok && Array.isArray(dataM)) {
         setMembers(dataM);
         if (member?.id) {
           const active = dataM.find((m: any) => m.id === member.id || m.email === member.email);
@@ -222,10 +219,11 @@ export default function App() {
       if (Array.isArray(dataE)) setEvents(dataE);
       if (Array.isArray(dataC)) setCourses(dataC);
       if (Array.isArray(dataP)) setPolls(dataP);
-      if (Array.isArray(dataT)) setTickets(dataT);
-      if (Array.isArray(dataCh)) setChatChannels(dataCh);
-      if (Array.isArray(dataL)) setAuditLogs(dataL);
-      if (Array.isArray(dataN)) setAdminNotifications(dataN);
+      if (resT.ok && Array.isArray(dataT)) setTickets(dataT);
+      if (resCh.ok && Array.isArray(dataCh)) setChatChannels(dataCh);
+      if (resL.ok && Array.isArray(dataL)) setAuditLogs(dataL);
+      if (resN.ok && Array.isArray(dataN)) setAdminNotifications(dataN);
+      if (resPay.ok && Array.isArray(dataPay)) setPayments(dataPay);
       if (dataI && typeof dataI === "object" && !(dataI as any).error) setInventory(dataI);
     } catch (e) {
       console.warn("Notice: Syncing database state: ", e);
@@ -369,8 +367,30 @@ export default function App() {
     };
   }, [member.id, isAuthenticated]);
 
+  // Create member (Super Admin)
+  const handleCreateMember = async (newMemberData: Partial<Member> & { password?: string }): Promise<boolean> => {
+    try {
+      const res = await apiFetch("/api/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newMemberData)
+      });
+      if (res.ok) {
+        showToast("Militante criado com sucesso!", "success");
+        await fetchAllData();
+        return true;
+      }
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Erro ao criar militante.", "error");
+      return false;
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao criar militante.", "error");
+      return false;
+    }
+  };
+
   // Update member locally & post update to server
-  const handleUpdateMember = async (id: string, updatedData: Partial<Member>) => {
+  const handleUpdateMember = async (id: string, updatedData: Partial<Member>): Promise<boolean> => {
     try {
       const res = await apiFetch(`/api/members/${id}`, {
         method: "PUT",
@@ -378,10 +398,77 @@ export default function App() {
         body: JSON.stringify(updatedData)
       });
       if (res.ok) {
-        fetchAllData();
+        await fetchAllData();
+        return true;
       }
-    } catch (e) {
-      console.error(e);
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Erro ao atualizar militante.", "error");
+      return false;
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao atualizar militante.", "error");
+      return false;
+    }
+  };
+
+  const handleBulkUpdateMembers = async (ids: string[], action: string, value?: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch("/api/members/bulk-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, action, value })
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(`Ação aplicada a ${data.affectedCount ?? ids.length} militante(s).`, "success");
+        await fetchAllData();
+        return true;
+      }
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Erro na ação em lote.", "error");
+      return false;
+    } catch (e: any) {
+      showToast(e?.message || "Erro na ação em lote.", "error");
+      return false;
+    }
+  };
+
+  const handleWaiveDues = async (id: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch(`/api/members/${id}/waive-dues`, {
+        method: "POST"
+      });
+      if (res.ok) {
+        showToast("Quotas em atraso isentadas com sucesso.", "success");
+        await fetchAllData();
+        return true;
+      }
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Erro ao isentar quotas.", "error");
+      return false;
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao isentar quotas.", "error");
+      return false;
+    }
+  };
+
+  const handleResetMemberPassword = async (id: string, newPassword: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch(`/api/members/${id}/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword })
+      });
+      if (res.ok) {
+        showToast("Palavra-passe do militante redefinida com sucesso.", "success");
+        await fetchAllData();
+        return true;
+      }
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Erro ao redefinir palavra-passe.", "error");
+      return false;
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao redefinir palavra-passe.", "error");
+      return false;
     }
   };
 
@@ -391,10 +478,14 @@ export default function App() {
         method: "DELETE"
       });
       if (res.ok) {
-        fetchAllData();
+        showToast("Registo de militante eliminado.", "success");
+        await fetchAllData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "Erro ao eliminar militante.", "error");
       }
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao eliminar militante.", "error");
     }
   };
 
@@ -405,6 +496,20 @@ export default function App() {
       });
       if (res.ok) {
         fetchAllData();
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleClearAllNotifications = async () => {
+    try {
+      const res = await apiFetch("/api/admin/notifications/clear-all", {
+        method: "POST"
+      });
+      if (res.ok) {
+        setAdminNotifications([]);
+        showToast("Todas as notificações foram limpas.", "success");
       }
     } catch (e) {
       console.error(e);
@@ -424,11 +529,6 @@ export default function App() {
     } catch (e) {
       console.error(e);
     }
-  };
-
-  // Profile management submission
-  const handleUpdateProfile = (updatedData: Partial<Member>) => {
-    handleUpdateMember(member.id, updatedData);
   };
 
   // Poll Voting
@@ -601,6 +701,8 @@ export default function App() {
     setChatChannels([]);
     setAuditLogs([]);
     setAdminNotifications([]);
+    setPayments([]);
+    setPreviewMemberId("");
     setActiveView("website");
   };
 
@@ -636,6 +738,41 @@ export default function App() {
           />
         )}
       </>
+    );
+  }
+
+  if (previewPublicSite) {
+    return (
+      <div className="relative">
+        <div className="sticky top-0 z-50 bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-4 shadow-lg border-b border-slate-700">
+          <span className="text-xs font-semibold">
+            Modo de Pré-visualização do Portal Público (Sessão Super Admin ativa)
+          </span>
+          <button
+            type="button"
+            onClick={() => setPreviewPublicSite(false)}
+            className="px-3.5 py-1.5 bg-[#C8102E] hover:bg-red-700 text-white text-xs font-bold rounded-lg transition cursor-pointer shrink-0"
+          >
+            Voltar ao Painel Super Admin
+          </button>
+        </div>
+        <PublicWebsite 
+          onNavigateToAuth={() => setPreviewPublicSite(false)}
+          websiteConfig={websiteConfig}
+          announcements={announcements}
+          events={events}
+          leadership={leadership}
+          mapStats={mapStats}
+          members={members}
+          onOpenScanner={() => setIsScannerOpen(true)}
+        />
+        {isScannerOpen && (
+          <CardVerificationScanner 
+            members={members}
+            onClose={() => setIsScannerOpen(false)}
+          />
+        )}
+      </div>
     );
   }
 
@@ -704,8 +841,12 @@ export default function App() {
             {userRole === "admin" && (
               <button 
                 onClick={() => {
-                  setCurrentPortal(currentPortal === "admin" ? "member" : "admin");
+                  const next = currentPortal === "admin" ? "member" : "admin";
+                  setCurrentPortal(next);
                   setMemberTab("dashboard");
+                  if (next === "member" && !previewMemberId && members.length > 0) {
+                    setPreviewMemberId(members[0].id);
+                  }
                 }}
                 className="text-xs font-bold bg-[#D3122A] hover:bg-red-700 text-white px-3.5 py-2 rounded-xl transition shadow-md shadow-red-100 cursor-pointer"
               >
@@ -715,17 +856,26 @@ export default function App() {
 
             {/* Profile badge */}
             <div className="hidden md:flex items-center gap-2 border-l border-slate-200 pl-4">
-              <img 
-                src={userRole === "admin" ? "https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop" : member.photo} 
-                alt={userRole === "admin" ? "HQ Admin" : member.fullName} 
-                className="w-8 h-8 rounded-full object-cover border border-slate-200 shadow-xs" 
-                referrerPolicy="no-referrer"
-              />
+              {userRole === "admin" ? (
+                <div className="w-8 h-8 rounded-full bg-slate-900 border border-slate-200 shadow-xs flex items-center justify-center p-1">
+                  <img src={LOCAL_MPLA_PARTY_LOGO} alt="Super Admin" className="w-full h-full object-contain" />
+                </div>
+              ) : member.photo ? (
+                <img 
+                  src={member.photo} 
+                  alt={member.fullName} 
+                  className="w-8 h-8 rounded-full object-cover border border-slate-200 shadow-xs" 
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-[#C8102E] text-white text-[11px] font-bold flex items-center justify-center border border-slate-200 shadow-xs">
+                  {getInitials(member.fullName)}
+                </div>
+              )}
               <div className="text-left leading-none">
-                <p className="text-xs font-bold text-slate-900 mb-0.5">{userRole === "admin" ? "Central Admin" : member.fullName}</p>
-                <p className="text-[10px] text-green-600 font-bold flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-                  AUTHENTICATED
+                <p className="text-xs font-bold text-slate-900 mb-0.5">{userRole === "admin" ? "Super Admin" : member.fullName}</p>
+                <p className="text-[10px] text-slate-500 font-mono">
+                  {userRole === "admin" ? "Sessão de Comando" : (member.membershipNo || "Militante")}
                 </p>
               </div>
             </div>
@@ -856,10 +1006,9 @@ export default function App() {
           <div className="bg-slate-800/80 text-white p-5 rounded-xl border border-slate-700/50 space-y-3.5 relative overflow-hidden shadow-sm">
             <div className="absolute right-0 bottom-0 opacity-15 flex items-center justify-center">
               <img 
-                src="https://upload.wikimedia.org/wikipedia/en/thumb/6/69/MPLA_Party_logo.svg/250px-MPLA_Party_logo.svg.png" 
+                src={LOCAL_MPLA_PARTY_LOGO} 
                 className="w-24 h-24 object-contain transform translate-x-4 translate-y-4" 
                 alt="MPLA" 
-                referrerPolicy="no-referrer"
               />
             </div>
             <div className="space-y-1">
@@ -874,23 +1023,53 @@ export default function App() {
         <section className="flex-1 space-y-8 min-w-0">
           {currentPortal === "member" ? (
             /* MEMBER VIEW CONTROLLER */
-            <MemberPortalViews
-              member={member}
-              activeSubTab={memberTab}
-              onChangeTab={setMemberTab}
-              onUpdateProfile={handleUpdateProfile}
-              onMakePayment={handleMakePayment}
-              onRegisterEvent={handleRegisterEvent}
-              onCompleteCourse={handleCompleteCourse}
-              onCastVote={handleCastVote}
-              events={events}
-              courses={courses}
-              polls={polls}
-              announcements={announcements}
-              tickets={tickets}
-              onSubmitTicket={handleNewTicketSubmit}
-              onSubmitTicketReply={handleTicketReply}
-            />
+            (() => {
+              const effectiveMember =
+                userRole === "admin"
+                  ? members.find(m => m.id === previewMemberId) || members[0] || member
+                  : member;
+              return (
+                <div className="space-y-4">
+                  {userRole === "admin" && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <span className="font-semibold text-amber-900">
+                        Modo de Pré-visualização de Militante {members.length === 0 ? "(sem militantes registados)" : ""}
+                      </span>
+                      {members.length > 0 && (
+                        <select
+                          value={effectiveMember.id}
+                          onChange={(e) => setPreviewMemberId(e.target.value)}
+                          className="px-3 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-medium outline-none"
+                        >
+                          {members.map(m => (
+                            <option key={m.id} value={m.id}>
+                              {m.fullName} ({m.membershipNo})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+                  <MemberPortalViews
+                    member={effectiveMember}
+                    activeSubTab={memberTab}
+                    onChangeTab={setMemberTab}
+                    onUpdateProfile={(data) => handleUpdateMember(effectiveMember.id, data)}
+                    onMakePayment={handleMakePayment}
+                    onRegisterEvent={handleRegisterEvent}
+                    onCompleteCourse={handleCompleteCourse}
+                    onCastVote={handleCastVote}
+                    events={events}
+                    courses={courses}
+                    polls={polls}
+                    announcements={announcements}
+                    tickets={tickets}
+                    onSubmitTicket={handleNewTicketSubmit}
+                    onSubmitTicketReply={handleTicketReply}
+                  />
+                </div>
+              );
+            })()
           ) : (
             /* CENTRAL ADMIN VIEW CONTROLLER */
             <>
@@ -901,8 +1080,15 @@ export default function App() {
                     auditLogs={auditLogs} 
                     notifications={adminNotifications}
                     tickets={tickets}
+                    courses={courses}
+                    events={events}
                     onMarkNotificationAsRead={handleMarkNotificationAsRead}
-                    onUpdateMember={handleUpdateMember} 
+                    onClearAllNotifications={handleClearAllNotifications}
+                    onCreateMember={handleCreateMember}
+                    onUpdateMember={handleUpdateMember}
+                    onBulkUpdateMembers={handleBulkUpdateMembers}
+                    onWaiveDues={handleWaiveDues}
+                    onResetMemberPassword={handleResetMemberPassword}
                     onDeleteMember={handleDeleteMember} 
                     onReplyTicket={handleAdminTicketReply}
                     onUpdateTicketStatus={handleUpdateTicketStatus}
@@ -934,6 +1120,10 @@ export default function App() {
                     onDeleteEvent={handleDeleteEvent}
                     onUpdateLeadership={handleUpdateLeadership}
                     onUpdateMapStats={handleUpdateMapStats}
+                    onPreviewSite={() => {
+                      setPreviewPublicSite(true);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
                   />
                 </div>
               )}
@@ -952,25 +1142,35 @@ export default function App() {
 
               {adminTab === "ai" && (
                 <div className="animate-fade-in">
-                  <AdminAICentre />
+                  <AdminAICentre 
+                    members={members}
+                    onDeleteMember={handleDeleteMember}
+                  />
                 </div>
               )}
 
               {adminTab === "executive" && (
                 <div className="animate-fade-in">
-                  <AdminExecutiveCentre members={members} />
+                  <AdminExecutiveCentre 
+                    members={members}
+                    payments={payments}
+                    tickets={tickets}
+                    notifications={adminNotifications}
+                    inventory={inventory}
+                    events={events}
+                  />
                 </div>
               )}
 
               {adminTab === "integrations" && (
                 <div className="animate-fade-in">
-                  <AdminIntegrationCentre />
+                  <AdminIntegrationCentre auditLogs={auditLogs} />
                 </div>
               )}
 
               {adminTab === "system" && (
                 <div className="animate-fade-in">
-                  <AdminSystemCentre />
+                  <AdminSystemCentre onRefreshAll={fetchAllData} />
                 </div>
               )}
             </>
@@ -981,11 +1181,9 @@ export default function App() {
       {/* SECURE SYSTEM FOOTER */}
       <footer className="bg-white border-t border-slate-200 py-6 px-4 sm:px-6 lg:px-8 2xl:px-12 mt-12 text-center text-xs text-slate-500">
         <div className="w-full flex flex-col md:flex-row justify-between items-center gap-4">
-          <p className="font-semibold text-slate-700">© 2026 MPLA AFRICA DO SUL. Todos os direitos reservados. Em conformidade com a Carta Constitucional.</p>
+          <p className="font-semibold text-slate-700">© {new Date().getFullYear()} MPLA AFRICA DO SUL. Todos os direitos reservados. Em conformidade com a Carta Constitucional.</p>
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-xs font-medium text-slate-600">
-            <span>Developed by <strong className="text-slate-800">NeuroGrowth Labs</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-mono hover:underline font-bold">neuroaidev.co.za</a></span>
-            <span className="hidden sm:inline text-slate-300">•</span>
-            <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-semibold">Portal ID: M-1791641184163-SSL-2026</span>
+            <span>Developed by <strong className="text-slate-800">Neuro AI Development</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-mono hover:underline font-bold">neuroaidev.co.za</a></span>
           </div>
         </div>
       </footer>

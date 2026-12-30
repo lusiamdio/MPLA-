@@ -1,10 +1,12 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { 
   Globe, Layout, Megaphone, Calendar, Users, MapPin, 
   Edit3, Plus, Trash2, Check, RefreshCw, AlertTriangle, 
   Eye, Save, CheckCircle, Sparkles, Image, Shield, FileText, ChevronRight
 } from "lucide-react";
 import { Announcement, PartyEvent } from "../types";
+import ConfirmModal from "./ConfirmModal";
+import { getInitials } from "../utils/htmlEscape";
 
 export interface LeadershipMember {
   id: string;
@@ -57,6 +59,7 @@ interface AdminWebsiteCMSProps {
   onDeleteEvent: (id: string) => void;
   onUpdateLeadership: (leadership: LeadershipMember[]) => void;
   onUpdateMapStats: (mapStats: Record<string, MapProvinceStat>) => void;
+  onPreviewSite?: () => void;
 }
 
 export default function AdminWebsiteCMS({
@@ -73,13 +76,24 @@ export default function AdminWebsiteCMS({
   onUpdateEvent,
   onDeleteEvent,
   onUpdateLeadership,
-  onUpdateMapStats
+  onUpdateMapStats,
+  onPreviewSite
 }: AdminWebsiteCMSProps) {
   const [activeTab, setActiveTab] = useState<"hero" | "news" | "events" | "leadership" | "map">("hero");
 
   // Local form state for Website Config Hero & Banners
   const [heroForm, setHeroForm] = useState<WebsiteCMSConfig>({ ...websiteConfig });
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  }>({ open: false, title: "", message: "", onConfirm: () => {} });
+
+  useEffect(() => {
+    setHeroForm({ ...websiteConfig });
+  }, [websiteConfig]);
 
   // News Modal / Form State
   const [editingNewsId, setEditingNewsId] = useState<string | null>(null);
@@ -111,6 +125,10 @@ export default function AdminWebsiteCMS({
 
   // Map Province Stat Editing
   const [localMapStats, setLocalMapStats] = useState<Record<string, MapProvinceStat>>({ ...mapStats });
+
+  useEffect(() => {
+    setLocalMapStats({ ...mapStats });
+  }, [mapStats]);
 
   const handleSaveHeroConfig = () => {
     onUpdateWebsiteConfig(heroForm);
@@ -206,9 +224,15 @@ export default function AdminWebsiteCMS({
   };
 
   const handleDeleteLeader = (id: string) => {
-    if (confirm("Tem certeza que deseja remover este membro da comissão executiva do site público?")) {
-      onUpdateLeadership(leadership.filter(l => l.id !== id));
-    }
+    setConfirmState({
+      open: true,
+      title: "Remover Dirigente",
+      message: "Tem a certeza que deseja remover este membro da comissão executiva do site público?",
+      onConfirm: () => {
+        onUpdateLeadership(leadership.filter(l => l.id !== id));
+        setConfirmState(prev => ({ ...prev, open: false }));
+      }
+    });
   };
 
   const handleSaveMapStats = () => {
@@ -234,19 +258,18 @@ export default function AdminWebsiteCMS({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button 
-            type="button"
-            onClick={() => {
-              window.location.hash = "public-site";
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
-          >
-            <Eye className="w-4 h-4 text-[#FFCC00]" />
-            Ver Portal Público
-          </button>
-        </div>
+        {onPreviewSite && (
+          <div className="flex items-center gap-3">
+            <button 
+              type="button"
+              onClick={onPreviewSite}
+              className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+            >
+              <Eye className="w-4 h-4 text-[#FFCC00]" />
+              Ver Portal Público
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Sub-Navigation Tabs */}
@@ -427,48 +450,62 @@ export default function AdminWebsiteCMS({
           </div>
 
           <div className="space-y-4">
-            {announcements.map((ann) => (
-              <div key={ann.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-slate-300 transition">
-                <div className="space-y-2 max-w-3xl">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-[9px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border ${
-                      ann.category === "Emergency"
-                        ? "bg-red-100 text-red-800 border-red-200"
-                        : ann.category === "Campaign"
-                        ? "bg-amber-100 text-amber-800 border-amber-200"
-                        : "bg-blue-100 text-blue-800 border-blue-200"
-                    }`}>
-                      {ann.category}
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono">Fonte: {ann.source} • {ann.date}</span>
-                    <span className="text-[10px] text-slate-500 font-semibold">• Por {ann.author}</span>
-                  </div>
-                  <h4 className="font-display font-bold text-slate-900 text-sm">{ann.title}</h4>
-                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">{ann.content}</p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    onClick={() => handleOpenNewsEdit(ann)}
-                    className="p-2.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl text-slate-700 transition"
-                    title="Editar Notícia"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (confirm("Remover esta notícia do site público?")) {
-                        onDeleteAnnouncement(ann.id);
-                      }
-                    }}
-                    className="p-2.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 rounded-xl transition"
-                    title="Remover Notícia"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+            {announcements.length === 0 ? (
+              <div className="text-center py-12 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-slate-400">
+                <Megaphone className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                <p className="text-xs font-semibold text-slate-600">Nenhuma notícia ou comunicado publicado.</p>
+                <p className="text-[11px] mt-1">Clique em &ldquo;Nova Notícia / Comunicado&rdquo; para publicar no site.</p>
               </div>
-            ))}
+            ) : (
+              announcements.map((ann) => (
+                <div key={ann.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-slate-300 transition">
+                  <div className="space-y-2 max-w-3xl">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`text-[9px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border ${
+                        ann.category === "Emergency"
+                          ? "bg-red-100 text-red-800 border-red-200"
+                          : ann.category === "Campaign"
+                          ? "bg-amber-100 text-amber-800 border-amber-200"
+                          : "bg-blue-100 text-blue-800 border-blue-200"
+                      }`}>
+                        {ann.category}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">Fonte: {ann.source} • {ann.date}</span>
+                      <span className="text-[10px] text-slate-500 font-semibold">• Por {ann.author}</span>
+                    </div>
+                    <h4 className="font-display font-bold text-slate-900 text-sm">{ann.title}</h4>
+                    <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">{ann.content}</p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => handleOpenNewsEdit(ann)}
+                      className="p-2.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl text-slate-700 transition cursor-pointer"
+                      title="Editar Notícia"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setConfirmState({
+                          open: true,
+                          title: "Remover Notícia",
+                          message: `Deseja remover "${ann.title}" do site público?`,
+                          onConfirm: () => {
+                            onDeleteAnnouncement(ann.id);
+                            setConfirmState(prev => ({ ...prev, open: false }));
+                          }
+                        });
+                      }}
+                      className="p-2.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 rounded-xl transition cursor-pointer"
+                      title="Remover Notícia"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
@@ -490,47 +527,61 @@ export default function AdminWebsiteCMS({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {events.map((evt) => (
-              <div key={evt.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-[9px] font-mono font-bold uppercase bg-red-50 text-[#C8102E] px-2.5 py-0.5 rounded-md border border-red-100">
-                      {evt.organizer} • {evt.status}
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono">Lotação: {evt.registeredCount}/{evt.capacity}</span>
+          {events.length === 0 ? (
+            <div className="text-center py-12 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-slate-400">
+              <Calendar className="w-8 h-8 mx-auto mb-2 opacity-40" />
+              <p className="text-xs font-semibold text-slate-600">Nenhum evento agendado.</p>
+              <p className="text-[11px] mt-1">Clique em &ldquo;Agendar Novo Evento&rdquo; para criar uma reunião ou mobilização.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {events.map((evt) => (
+                <div key={evt.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center">
+                      <span className="text-[9px] font-mono font-bold uppercase bg-red-50 text-[#C8102E] px-2.5 py-0.5 rounded-md border border-red-100">
+                        {evt.organizer} • {evt.status}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">Lotação: {evt.registeredCount}/{evt.capacity}</span>
+                    </div>
+                    <h4 className="font-display font-bold text-slate-900 text-sm">{evt.title}</h4>
+                    <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">{evt.description}</p>
+                    <div className="pt-2 text-[11px] text-slate-500 font-mono space-y-1">
+                      <p>📅 {new Date(evt.date).toLocaleString("pt-PT")}</p>
+                      <p>📍 {evt.location}</p>
+                    </div>
                   </div>
-                  <h4 className="font-display font-bold text-slate-900 text-sm">{evt.title}</h4>
-                  <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">{evt.description}</p>
-                  <div className="pt-2 text-[11px] text-slate-500 font-mono space-y-1">
-                    <p>📅 {new Date(evt.date).toLocaleString()}</p>
-                    <p>📍 {evt.location}</p>
-                  </div>
-                </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-200/60">
-                  <button
-                    onClick={() => handleOpenEventEdit(evt)}
-                    className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    Editar
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (confirm("Eliminar este evento do sistema?")) {
-                        onDeleteEvent(evt.id);
-                      }
-                    }}
-                    className="px-3 py-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-bold transition flex items-center gap-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Eliminar
-                  </button>
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-200/60">
+                    <button
+                      onClick={() => handleOpenEventEdit(evt)}
+                      className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Editar
+                    </button>
+                    <button
+                      onClick={() => {
+                        setConfirmState({
+                          open: true,
+                          title: "Eliminar Evento",
+                          message: `Deseja eliminar o evento "${evt.title}" do sistema?`,
+                          onConfirm: () => {
+                            onDeleteEvent(evt.id);
+                            setConfirmState(prev => ({ ...prev, open: false }));
+                          }
+                        });
+                      }}
+                      className="px-3 py-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Eliminar
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -554,7 +605,7 @@ export default function AdminWebsiteCMS({
                   bio_en: "",
                   speech_pt: "",
                   speech_en: "",
-                  photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&h=400&fit=crop"
+                  photo: ""
                 });
                 setShowLeaderModal(true);
               }}
@@ -565,42 +616,62 @@ export default function AdminWebsiteCMS({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {leadership.map((ldr) => (
-              <div key={ldr.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
-                <div className="space-y-2 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-mono font-bold text-[#C8102E] bg-red-50 border border-red-100 px-2 py-0.5 rounded-md uppercase">
-                      COMITÉ {ldr.committee.toUpperCase()}
-                    </span>
-                    <span className="text-[10px] font-mono text-emerald-600 font-bold">Oficial Activo</span>
+          {leadership.length === 0 ? (
+            <div className="text-center py-12 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-slate-400">
+              <Users className="w-8 h-8 mx-auto mb-2 opacity-40" />
+              <p className="text-xs font-semibold text-slate-600">Nenhum dirigente registado na comissão executiva.</p>
+              <p className="text-[11px] mt-1">Clique em &ldquo;Adicionar Novo Dirigente&rdquo; para preencher a direção do site público.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {leadership.map((ldr) => (
+                <div key={ldr.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 flex flex-col justify-between space-y-4">
+                  <div className="space-y-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9px] font-mono font-bold text-[#C8102E] bg-red-50 border border-red-100 px-2 py-0.5 rounded-md uppercase">
+                        COMITÉ {ldr.committee.toUpperCase()}
+                      </span>
+                      <span className="text-[10px] font-mono text-emerald-600 font-bold">Oficial Activo</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {ldr.photo ? (
+                        <img src={ldr.photo} alt={ldr.name} className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0" />
+                      ) : (
+                        <div className="w-11 h-11 rounded-xl bg-slate-800 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                          {getInitials(ldr.name)}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h4 className="font-display font-black text-slate-900 text-sm truncate">{ldr.name}</h4>
+                        <p className="text-[10px] font-mono font-bold text-[#C8102E] leading-tight truncate">{ldr.role_pt}</p>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-600 line-clamp-3 leading-relaxed bg-white p-3 rounded-xl border border-slate-100">{ldr.bio_pt}</p>
                   </div>
-                  <h4 className="font-display font-black text-slate-900 text-sm truncate">{ldr.name}</h4>
-                  <p className="text-[10px] font-mono font-bold text-[#C8102E] leading-tight">{ldr.role_pt}</p>
-                  <p className="text-[11px] text-slate-600 line-clamp-3 leading-relaxed bg-white p-3 rounded-xl border border-slate-100">{ldr.bio_pt}</p>
-                </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-                  <button
-                    onClick={() => {
-                      setEditingLeader({ ...ldr });
-                      setShowLeaderModal(true);
-                    }}
-                    className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
-                  >
-                    <Edit3 className="w-3 h-3" />
-                    Editar Dados
-                  </button>
-                  <button
-                    onClick={() => handleDeleteLeader(ldr.id)}
-                    className="p-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 rounded-xl transition cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      onClick={() => {
+                        setEditingLeader({ ...ldr });
+                        setShowLeaderModal(true);
+                      }}
+                      className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      Editar Dados
+                    </button>
+                    <button
+                      onClick={() => handleDeleteLeader(ldr.id)}
+                      className="p-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 rounded-xl transition cursor-pointer"
+                      title="Remover Dirigente"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -620,7 +691,14 @@ export default function AdminWebsiteCMS({
           </div>
 
           <div className="space-y-6">
-            {Object.keys(localMapStats).map((provKey) => {
+            {Object.keys(localMapStats).length === 0 ? (
+              <div className="text-center py-12 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-slate-400">
+                <MapPin className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                <p className="text-xs font-semibold text-slate-600">Sem estatísticas provinciais carregadas.</p>
+                <p className="text-[11px] mt-1">Os dados do mapa serão apresentados assim que estiverem disponíveis no servidor.</p>
+              </div>
+            ) : (
+              Object.keys(localMapStats).map((provKey) => {
               const item = localMapStats[provKey];
               return (
                 <div key={provKey} className="p-5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-4">
@@ -680,17 +758,20 @@ export default function AdminWebsiteCMS({
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
 
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={handleSaveMapStats}
-                className="px-6 py-3 bg-[#C8102E] hover:bg-red-700 text-white font-bold text-xs rounded-xl transition shadow flex items-center gap-2 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                Guardar Dados do Mapa
-              </button>
-            </div>
+            {Object.keys(localMapStats).length > 0 && (
+              <div className="flex justify-end pt-2">
+                <button
+                  onClick={handleSaveMapStats}
+                  className="px-6 py-3 bg-[#C8102E] hover:bg-red-700 text-white font-bold text-xs rounded-xl transition shadow flex items-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  Guardar Dados do Mapa
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -831,6 +912,34 @@ export default function AdminWebsiteCMS({
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Âmbito / Organizador</label>
+                  <select
+                    value={eventForm.organizer}
+                    onChange={e => setEventForm({ ...eventForm, organizer: e.target.value as any })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none"
+                  >
+                    <option value="National">Nacional</option>
+                    <option value="Provincial">Provincial</option>
+                    <option value="Municipal">Municipal</option>
+                    <option value="Local">Local</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Estado do Evento</label>
+                  <select
+                    value={eventForm.status}
+                    onChange={e => setEventForm({ ...eventForm, status: e.target.value as any })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none"
+                  >
+                    <option value="Upcoming">Agendado</option>
+                    <option value="Completed">Concluído</option>
+                    <option value="Cancelled">Cancelado</option>
+                  </select>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Localização / Salão</label>
                 <input 
@@ -915,10 +1024,25 @@ export default function AdminWebsiteCMS({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Foto Oficial (URL)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Comité</label>
+                <select
+                  value={editingLeader.committee}
+                  onChange={e => setEditingLeader({ ...editingLeader, committee: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none"
+                >
+                  <option value="national">Comité Nacional</option>
+                  <option value="regional">Comité Regional</option>
+                  <option value="oma">OMA</option>
+                  <option value="jmpla">JMPLA</option>
+                  <option value="local">Comité Local</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Foto Oficial (URL opcional)</label>
                 <input 
                   type="text"
-                  required
+                  placeholder="https://... (deixe em branco para usar iniciais)"
                   value={editingLeader.photo}
                   onChange={e => setEditingLeader({ ...editingLeader, photo: e.target.value })}
                   className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none"
@@ -929,13 +1053,13 @@ export default function AdminWebsiteCMS({
                 <button
                   type="button"
                   onClick={() => setShowLeaderModal(false)}
-                  className="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-200"
+                  className="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-200 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#C8102E] hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow"
+                  className="px-5 py-2 bg-[#C8102E] hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow cursor-pointer"
                 >
                   Guardar Perfil
                 </button>
@@ -944,6 +1068,16 @@ export default function AdminWebsiteCMS({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel="Confirmar Remoção"
+        variant="danger"
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState(prev => ({ ...prev, open: false }))}
+      />
     </div>
   );
 }

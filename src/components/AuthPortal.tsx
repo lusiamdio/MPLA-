@@ -4,9 +4,9 @@ import {
   Loader2, ArrowLeft, Camera, Upload, Check, ShieldCheck, Award, Sparkles, Compass,
   MapPin, Calendar, Briefcase, CreditCard
 } from "lucide-react";
-import { PHOTO_SAMPLES, COVER_SAMPLES, LOCAL_MPLA_PARTY_LOGO } from "../images";
+import { LOCAL_MPLA_PARTY_LOGO } from "../images";
 import { validateAngolanIdentification, sanitizeAngolanIdInput } from "../utils/angolanIdValidator";
-import { setAuthToken, safeFetchJsonQuiet } from "../utils/safeFetch";
+import { setAuthToken } from "../utils/safeFetch";
 
 // Global Diaspora regional mapping for adaptive dropdowns
 const PROVINCE_MAPPING: { 
@@ -53,8 +53,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
     }
   }, [initialMode]);
   const [role, setRole] = useState<"member" | "admin">("member");
-  const [adminNeedsSetup, setAdminNeedsSetup] = useState(false);
-  const [adminSetupConfirm, setAdminSetupConfirm] = useState("");
   
   // Sign in fields
   const [identifier, setIdentifier] = useState("");
@@ -64,17 +62,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(false);
   const [language, setLanguage] = useState("PT");
-
-  useEffect(() => {
-    if (role === "admin") {
-      safeFetchJsonQuiet<{ needsSetup?: boolean }>("/api/auth/admin-status", undefined, { needsSetup: false })
-        .then((status) => {
-          setAdminNeedsSetup(Boolean(status?.needsSetup));
-        });
-    } else {
-      setAdminNeedsSetup(false);
-    }
-  }, [role]);
 
   // OTP Fields
   const [otpCode, setOtpCode] = useState<string[]>(Array(6).fill(""));
@@ -326,7 +313,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
     throw new Error(defaultError);
   };
 
-  // Handle Login submission (or first-run Super Admin setup when not yet configured)
+  // Handle Login submission
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!identifier) {
@@ -334,34 +321,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
       return;
     }
     setErrorMsg("");
-
-    if (role === "admin" && adminNeedsSetup) {
-      if (password.length < 10) {
-        setErrorMsg("A palavra-passe inicial do Super Administrador deve ter pelo menos 10 caracteres.");
-        return;
-      }
-      if (password !== adminSetupConfirm) {
-        setErrorMsg("As palavras-passe de confirmação não coincidem.");
-        return;
-      }
-      setLoading(true);
-      try {
-        const response = await fetch("/api/auth/admin-setup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: identifier, password })
-        });
-        const data = await safeFetchJson(response, "Não foi possível concluir a configuração inicial do administrador.");
-        setAdminNeedsSetup(false);
-        if (data.token) setAuthToken(data.token);
-        onLoginSuccess(data.user, data.role, data.token);
-      } catch (err: any) {
-        setErrorMsg(err.message || "Falha na configuração inicial do administrador.");
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
 
     setLoading(true);
 
@@ -536,17 +495,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
       setSignUpStep(4);
       saveSignUpDraft(signUpData, 4);
     } else if (signUpStep === 4) {
-      // Ensure photo is selected or captured
-      if (!signUpData.photo) {
-        const defaultPhoto = PHOTO_SAMPLES[Math.floor(Math.random() * PHOTO_SAMPLES.length)];
-        setSignUpData(prev => {
-          const updated = { ...prev, photo: defaultPhoto };
-          saveSignUpDraft(updated, 5);
-          return updated;
-        });
-      } else {
-        saveSignUpDraft(signUpData, 5);
-      }
+      saveSignUpDraft(signUpData, 5);
       setSignUpStep(5);
     }
   };
@@ -585,7 +534,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
     const mappedProv = PROVINCE_MAPPING[signUpData.province];
     const resolvedMunicipality = signUpData.municipality || mappedProv?.municipalities[0] || "Cidade do Cabo";
     const resolvedCommittee = signUpData.committee || mappedProv?.committees[0] || "Comité do MPLA na Cidade do Cabo";
-    const resolvedPhoto = signUpData.photo || PHOTO_SAMPLES[0];
+    const resolvedPhoto = signUpData.photo || "";
 
     const payload = {
       ...signUpData,
@@ -632,28 +581,10 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
     }
   };
 
-  // Trigger Simulated Webcam Camera Snapshot
+  // Trigger device camera/file picker for real photo capture
   const triggerCameraCapture = () => {
-    setIsCameraActive(true);
-    setCameraCountdown(3);
-
-    const interval = setInterval(() => {
-      setCameraCountdown(prev => {
-        if (prev === 1) {
-          clearInterval(interval);
-          // Snapshot completed!
-          const chosen = PHOTO_SAMPLES[Math.floor(Math.random() * PHOTO_SAMPLES.length)];
-          setSignUpData(prevData => {
-            const nextData = { ...prevData, photo: chosen };
-            saveSignUpDraft(nextData, signUpStep);
-            return nextData;
-          });
-          setIsCameraActive(false);
-          return null;
-        }
-        return prev !== null ? prev - 1 : null;
-      });
-    }, 1000);
+    setErrorMsg("");
+    profileFileInputRef.current?.click();
   };
 
   // Handle forgot password request
@@ -739,9 +670,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
           {/* Core Branding Message & High-Fidelity Illustration */}
           <div className="my-auto space-y-10">
             <div className="space-y-4">
-              <span className="text-[10px] font-mono bg-red-950/60 text-red-200 border border-red-800/40 font-bold px-3 py-1 rounded-full uppercase tracking-wider backdrop-blur-xs">
-                Portal de Membros Oficial (SA)
-              </span>
               <h1 className="text-4xl font-extrabold text-white leading-tight tracking-tight">
                 Bem-vindo ao <span className="text-[#FFCC00]">MPLA</span>
               </h1>
@@ -889,7 +817,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                         required
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder={role === "admin" ? "Introduza o utilizador ou e-mail" : "Introduza o nº de militante, e-mail ou telemóvel"}
+                        placeholder={role === "admin" ? "Introduza o e-mail de administrador" : "Introduza o nº de militante, e-mail ou telemóvel"}
                         className="block w-full pl-11 pr-4 py-3.5 h-[52px] bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder-[#6B7280] focus:ring-1 focus:ring-[#C8102E] focus:border-[#C8102E] focus:outline-hidden"
                       />
                     </div>
@@ -932,34 +860,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                     </div>
                   </div>
 
-                  {/* First-run Admin Setup notice & confirmation */}
-                  {role === "admin" && adminNeedsSetup && (
-                    <div className="space-y-3">
-                      <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs leading-relaxed">
-                        <strong>Configuração Inicial:</strong> Defina uma palavra-passe segura (mín. 10 caracteres) para proteger o acesso de Super Administrador. Esta ação fica bloqueada após a primeira configuração.
-                      </div>
-                      <div className="space-y-2">
-                        <label htmlFor="admin_setup_confirm" className="block text-xs font-semibold text-[#111827]">
-                          Confirmar Palavra-passe de Super Administrador
-                        </label>
-                        <div className="relative">
-                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#6B7280]">
-                            <Lock className="w-5 h-5" />
-                          </div>
-                          <input
-                            id="admin_setup_confirm"
-                            type={showPassword ? "text" : "password"}
-                            required
-                            value={adminSetupConfirm}
-                            onChange={(e) => setAdminSetupConfirm(e.target.value)}
-                            placeholder="Repita a palavra-passe inicial"
-                            className="block w-full pl-11 pr-4 py-3.5 h-[52px] bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#111827] placeholder-[#6B7280] focus:ring-1 focus:ring-[#C8102E] focus:border-[#C8102E] focus:outline-hidden"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
                   {/* Remember me */}
                   <div className="flex items-center">
                     <input
@@ -983,8 +883,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                   >
                     {loading ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
-                    ) : role === "admin" && adminNeedsSetup ? (
-                      "Configurar Palavra-passe de Administrador"
                     ) : (
                       "Iniciar Sessão"
                     )}
@@ -1283,21 +1181,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                                   </>
                                 )}
                               </p>
-                              <div className="flex items-center gap-2 pt-0.5">
-                                <span className="text-[10px] text-slate-400">Exemplos rápidos:</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const sample = signUpData.idType === "Passport" ? "N1234567" : "004928172LA042";
-                                    const updated = { ...signUpData, nationalId: sample };
-                                    setSignUpData(updated);
-                                    saveSignUpDraft(updated, 1);
-                                  }}
-                                  className="text-[10px] font-mono font-bold text-[#C8102E] hover:underline cursor-pointer"
-                                >
-                                  Usar {signUpData.idType === "Passport" ? "N1234567" : "004928172LA042"}
-                                </button>
-                              </div>
                             </div>
                           );
                         }
@@ -1761,19 +1644,6 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                           <Camera className="w-3.5 h-3.5 text-[#C8102E]" />
                           Câmara
                         </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const sample = PHOTO_SAMPLES[Math.floor(Math.random() * PHOTO_SAMPLES.length)];
-                            const updated = { ...signUpData, photo: sample };
-                            setSignUpData(updated);
-                            saveSignUpDraft(updated, 4);
-                          }}
-                          className="py-2.5 px-2 bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-800 rounded-xl flex items-center justify-center gap-1 cursor-pointer transition"
-                        >
-                          Modelo Exemplo
-                        </button>
                       </div>
 
                       {/* Directional position controls */}
@@ -1847,23 +1717,10 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                         <button
                           type="button"
                           onClick={() => coverFileInputRef.current?.click()}
-                          className="py-2.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-800 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition"
+                          className="col-span-2 py-2.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-800 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition"
                         >
                           <Upload className="w-3.5 h-3.5 text-amber-600" />
                           Carregar Foto de Capa
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const sample = COVER_SAMPLES[Math.floor(Math.random() * COVER_SAMPLES.length)];
-                            const updated = { ...signUpData, coverPhoto: sample };
-                            setSignUpData(updated);
-                            saveSignUpDraft(updated, 4);
-                          }}
-                          className="py-2.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-800 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition"
-                        >
-                          Capa Oficial MPLA
                         </button>
                       </div>
                     </div>
@@ -1880,21 +1737,31 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                       
                       {/* Preview with Cover and Profile */}
                       <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-white">
-                        <div className="h-16 bg-slate-800 overflow-hidden relative">
-                          <img 
-                            src={signUpData.coverPhoto || COVER_SAMPLES[0]} 
-                            alt="Cover" 
-                            className="w-full h-full object-cover opacity-80" 
-                            referrerPolicy="no-referrer"
-                          />
+                        <div className="h-16 bg-gradient-to-r from-[#990B21] via-[#C8102E] to-slate-900 overflow-hidden relative">
+                          {signUpData.coverPhoto && (
+                            <img 
+                              src={signUpData.coverPhoto} 
+                              alt="Cover" 
+                              className="w-full h-full object-cover opacity-80" 
+                              referrerPolicy="no-referrer"
+                            />
+                          )}
                         </div>
                         <div className="p-3 flex items-center gap-3 -mt-6 relative z-10">
-                          <img 
-                            src={signUpData.photo || PHOTO_SAMPLES[0]} 
-                            alt="Review avatar" 
-                            className="w-14 h-14 rounded-xl object-cover border-2 border-white shadow-md bg-white"
-                            referrerPolicy="no-referrer"
-                          />
+                          {signUpData.photo ? (
+                            <img 
+                              src={signUpData.photo} 
+                              alt="Review avatar" 
+                              className="w-14 h-14 rounded-xl object-cover border-2 border-white shadow-md bg-white"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <img 
+                              src={LOCAL_MPLA_PARTY_LOGO} 
+                              alt="MPLA Logo" 
+                              className="w-14 h-14 rounded-xl object-contain p-1.5 border-2 border-white shadow-md bg-white"
+                            />
+                          )}
                           <div className="pt-4">
                             <p className="font-extrabold text-[#111827] text-sm">{signUpData.fullName}</p>
                             <p className="text-[#6B7280] text-[11px] font-mono">
@@ -2220,7 +2087,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
               </div>
             </div>
             <div className="text-center sm:text-left text-xs font-medium text-slate-500 pt-1 flex flex-wrap items-center gap-2">
-              <span>Developed by <strong className="text-slate-800">NeuroGrowth Labs</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-bold hover:underline font-mono">neuroaidev.co.za</a></span>
+              <span>Developed by <strong className="text-slate-800">Neuro AI Development</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#C8102E] font-bold hover:underline font-mono">neuroaidev.co.za</a></span>
               <span className="text-slate-300">•</span>
               <span className="font-mono text-[10px] text-slate-500">Portal ID: M-1791641184163-SSL-2026</span>
             </div>

@@ -93,7 +93,7 @@ export default function CardVerificationScanner({
     setIsVerifying(false);
   };
 
-  // Camera scanner simulation
+  // Real camera stream initializer (no simulated member detection)
   const startCamera = async () => {
     setActiveMode("camera");
     setIsScanning(true);
@@ -104,20 +104,16 @@ export default function CardVerificationScanner({
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
         }
-      }
-    } catch (err) {
-      console.log("Camera access not available or permission denied, using simulated scan.");
-    }
-
-    // Auto-detect a member after 2.5s scan simulation
-    setTimeout(() => {
-      if (members.length > 0) {
-        const randomMember = members[0];
-        handleSearch(randomMember.membershipNo);
+      } else {
         setIsScanning(false);
         setActiveMode("search");
+        showToast("Câmara não disponível neste dispositivo. Utilize a pesquisa manual.", "warning");
       }
-    }, 2800);
+    } catch (err) {
+      setIsScanning(false);
+      setActiveMode("search");
+      showToast("Acesso à câmara negado ou indisponível. Utilize a pesquisa manual.", "warning");
+    }
   };
 
   const stopCamera = () => {

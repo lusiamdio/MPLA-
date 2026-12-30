@@ -5,23 +5,35 @@ import {
   Sliders, Download, CheckSquare, Save 
 } from "lucide-react";
 import MemberSecurityDiagnosticSuite from "./MemberSecurityDiagnosticSuite";
+import ConfirmModal from "./ConfirmModal";
 import { showToast } from "../lib/notifications";
 import { safeFetchJson, safeFetchJsonQuiet } from "../utils/safeFetch";
 
-export default function AdminSystemCentre() {
+interface AdminSystemCentreProps {
+  onRefreshAll?: () => void;
+}
+
+export default function AdminSystemCentre({ onRefreshAll }: AdminSystemCentreProps = {}) {
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [backupLoading, setBackupLoading] = useState(false);
   const [backupResult, setBackupResult] = useState<any>(null);
   const [themeMode, setThemeMode] = useState<"light" | "dark">("light");
+  const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
+  const [cleaningUp, setCleaningUp] = useState(false);
   
-  // Real-time server diagnostic stats (simulate active polling)
-  const [healthMetrics, setHealthMetrics] = useState({
-    cpu: 12,
-    memory: 48,
-    responseTime: 18,
-    logsQueue: 24
+  // Host telemetry is not collected by the client
+  const [healthMetrics] = useState<{
+    cpu: number | null;
+    memory: number | null;
+    responseTime: number | null;
+    logsQueue: number;
+  }>({
+    cpu: null,
+    memory: null,
+    responseTime: null,
+    logsQueue: 0
   });
 
   // Birthday Service state
@@ -51,6 +63,9 @@ export default function AdminSystemCentre() {
     try {
       const data = await safeFetchJson("/api/system/settings", undefined, "Erro ao carregar definições do sistema.");
       setSettings(data);
+      if (data?.themeMode === "dark" || data?.themeMode === "light") {
+        setThemeMode(data.themeMode);
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -61,18 +76,6 @@ export default function AdminSystemCentre() {
   useEffect(() => {
     fetchSettings();
     fetchBirthdayStatus();
-
-    // Health telemetry generator simulation
-    const interval = setInterval(() => {
-      setHealthMetrics(prev => ({
-        cpu: Math.max(5, Math.min(95, prev.cpu + Math.floor(Math.random() * 9 - 4))),
-        memory: Math.max(40, Math.min(65, prev.memory + Math.floor(Math.random() * 3 - 1))),
-        responseTime: Math.max(12, Math.min(35, prev.responseTime + Math.floor(Math.random() * 7 - 3))),
-        logsQueue: prev.logsQueue
-      }));
-    }, 4000);
-
-    return () => clearInterval(interval);
   }, []);
 
   const handleUpdateSettings = async (updatedSettings: any) => {
@@ -119,6 +122,36 @@ export default function AdminSystemCentre() {
     }
   };
 
+  const handleDownloadBackupJson = () => {
+    if (!backupResult?.snapshot) return;
+    const blob = new Blob([JSON.stringify(backupResult.snapshot, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", backupResult.backupFile || `MPLA-BACKUP-${new Date().toISOString().slice(0, 10)}.json`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Snapshot JSON descarregado com sucesso!", "success");
+  };
+
+  const handleConfirmCleanup = async () => {
+    setCleaningUp(true);
+    try {
+      const data = await safeFetchJson("/api/admin/system/cleanup", { method: "POST" }, "Erro ao executar limpeza de dados.");
+      showToast(data.message || "Limpeza de dados concluída com sucesso!", "success");
+      await fetchSettings();
+      await fetchBirthdayStatus();
+      onRefreshAll?.();
+    } catch (e: any) {
+      showToast(e?.message || "Erro ao executar limpeza de dados.", "error");
+    } finally {
+      setCleaningUp(false);
+      setConfirmCleanupOpen(false);
+    }
+  };
+
   if (loading || !settings) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-slate-400 space-y-3">
@@ -158,10 +191,10 @@ export default function AdminSystemCentre() {
       {/* SYSTEM DIAGNOSTICS & TELEMETRY */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {[
-          { label: "Processador Central (CPU)", value: `${healthMetrics.cpu}%`, color: healthMetrics.cpu > 80 ? "text-rose-600" : "text-[#D3122A]", metric: healthMetrics.cpu, desc: "Limite de alocação SLA" },
-          { label: "Utilização de RAM do Servidor", value: `${healthMetrics.memory}%`, color: "text-red-700", metric: healthMetrics.memory, desc: "Carga dos buffers de memória" },
-          { label: "Latência de Resposta do Nó", value: `${healthMetrics.responseTime} ms`, color: "text-emerald-600", metric: (healthMetrics.responseTime / 40) * 100, desc: "Excelente tempo de resposta" },
-          { label: "Fila de Tarefas do Sistema", value: "0 tarefas", color: "text-slate-600", metric: 0, desc: "Agendador sem pendências" }
+          { label: "Processador Central (CPU)", value: healthMetrics.cpu !== null ? `${healthMetrics.cpu}%` : "N/D", color: "text-slate-600", metric: healthMetrics.cpu ?? 0, desc: "Telemetria externa não configurada" },
+          { label: "Utilização de RAM do Servidor", value: healthMetrics.memory !== null ? `${healthMetrics.memory}%` : "N/D", color: "text-slate-600", metric: healthMetrics.memory ?? 0, desc: "Telemetria externa não configurada" },
+          { label: "Latência de Resposta do Nó", value: healthMetrics.responseTime !== null ? `${healthMetrics.responseTime} ms` : "N/D", color: "text-slate-600", metric: healthMetrics.responseTime !== null ? (healthMetrics.responseTime / 40) * 100 : 0, desc: "Telemetria externa não configurada" },
+          { label: "Fila de Tarefas do Sistema", value: `${healthMetrics.logsQueue} tarefas`, color: "text-slate-600", metric: 0, desc: "Agendador sem pendências" }
         ].map((met, i) => (
           <div key={i} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
             <div className="flex justify-between items-center">
@@ -296,7 +329,12 @@ export default function AdminSystemCentre() {
                 <label className="text-[10px] uppercase font-mono tracking-wider text-slate-400 font-bold">Motor de Tema do Portal</label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
-                    onClick={() => setThemeMode("light")}
+                    type="button"
+                    onClick={() => {
+                      setThemeMode("light");
+                      handleChangeField(["themeMode"], "light");
+                      document.documentElement.classList.remove("dark");
+                    }}
                     className={`px-3 py-2 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${
                       themeMode === "light"
                         ? "bg-slate-900 text-white shadow-xs"
@@ -306,7 +344,12 @@ export default function AdminSystemCentre() {
                     <Sun className="w-3.5 h-3.5" /> Modo Claro
                   </button>
                   <button
-                    onClick={() => setThemeMode("dark")}
+                    type="button"
+                    onClick={() => {
+                      setThemeMode("dark");
+                      handleChangeField(["themeMode"], "dark");
+                      document.documentElement.classList.add("dark");
+                    }}
                     className={`px-3 py-2 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${
                       themeMode === "dark"
                         ? "bg-slate-900 text-white shadow-xs"
@@ -507,10 +550,14 @@ export default function AdminSystemCentre() {
                 <label className="text-[10px] uppercase font-mono tracking-wider text-slate-400 font-bold flex items-center gap-1">
                   <Trash2 className="w-3.5 h-3.5 text-slate-400" /> Retenção de Registos de Auditoria
                 </label>
-                <select className="w-full text-xs font-semibold px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none">
-                  <option>Manter indefinidamente (Auditoria permanente de segurança)</option>
-                  <option>Eliminar registos com mais de 1 Ano</option>
-                  <option>Eliminar registos com mais de 6 Meses</option>
+                <select
+                  value={settings.auditRetention || "indefinite"}
+                  onChange={(e) => handleChangeField(["auditRetention"], e.target.value)}
+                  className="w-full text-xs font-semibold px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none"
+                >
+                  <option value="indefinite">Manter indefinidamente (Auditoria permanente de segurança)</option>
+                  <option value="1y">Eliminar registos com mais de 1 Ano</option>
+                  <option value="6m">Eliminar registos com mais de 6 Meses</option>
                 </select>
               </div>
             </div>
@@ -537,32 +584,31 @@ export default function AdminSystemCentre() {
                   Remove automaticamente dados simulados ou de teste mantendo exclusivamente registos reais de militantes autenticados no portal.
                 </p>
                 <button
-                  onClick={async () => {
-                    try {
-                      const data = await safeFetchJson("/api/admin/system/cleanup", { method: "POST" }, "Erro ao executar limpeza de dados.");
-                      showToast(data.message || "Limpeza de dados concluída com sucesso!", "success");
-                      setTimeout(() => window.location.reload(), 1500);
-                    } catch (e: any) {
-                      showToast(e?.message || "Erro ao executar limpeza de dados.", "error");
-                    }
-                  }}
-                  className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg transition shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                  type="button"
+                  disabled={cleaningUp}
+                  onClick={() => setConfirmCleanupOpen(true)}
+                  className="w-full py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs rounded-lg transition shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Executar Limpeza da Base de Dados
+                  {cleaningUp ? "A executar limpeza..." : "Executar Limpeza da Base de Dados"}
                 </button>
               </div>
 
               <div className="space-y-1.5 pt-2 border-t border-slate-100">
                 <label className="text-[10px] uppercase font-mono tracking-wider text-slate-400 font-bold">Frequência Automática de Backup</label>
-                <select className="w-full text-xs font-semibold px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none">
-                  <option>Diariamente às 02:00 (Fuso Luanda/Lisboa)</option>
-                  <option>Semanalmente aos Domingos de manhã</option>
-                  <option>Instantâneo mensal de auditoria</option>
+                <select
+                  value={settings.backupFrequency || "daily"}
+                  onChange={(e) => handleChangeField(["backupFrequency"], e.target.value)}
+                  className="w-full text-xs font-semibold px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none"
+                >
+                  <option value="daily">Diariamente às 02:00 (Fuso Luanda/Lisboa)</option>
+                  <option value="weekly">Semanalmente aos Domingos de manhã</option>
+                  <option value="monthly">Instantâneo mensal de auditoria</option>
                 </select>
               </div>
 
               <button
+                type="button"
                 onClick={triggerManualBackup}
                 disabled={backupLoading}
                 className="w-full py-2.5 bg-slate-900 text-white font-bold text-[10px] rounded-lg tracking-wider uppercase hover:bg-slate-800 disabled:bg-slate-100 disabled:text-slate-400 transition cursor-pointer flex items-center justify-center gap-2"
@@ -576,13 +622,25 @@ export default function AdminSystemCentre() {
               </button>
 
               {backupResult && (
-                <div className="p-3 bg-red-50/50 border border-red-100 rounded-lg text-[10px] font-mono text-slate-700 leading-relaxed space-y-1 relative">
-                  <p className="text-[#D3122A] font-bold flex items-center gap-1">
-                    <CheckSquare className="w-3.5 h-3.5 text-[#D3122A] animate-pulse" /> Backup Concluído com Sucesso!
-                  </p>
-                  <p><strong>Ficheiro:</strong> {backupResult.backupFile}</p>
-                  <p><strong>Tamanho:</strong> {backupResult.size}</p>
-                  <p><strong>Conteúdo:</strong> {backupResult.membersCount} militantes, {backupResult.logsCount} registos de segurança</p>
+                <div className="p-3 bg-red-50/50 border border-red-100 rounded-lg text-[10px] font-mono text-slate-700 leading-relaxed space-y-2 relative">
+                  <div className="space-y-1">
+                    <p className="text-[#D3122A] font-bold flex items-center gap-1">
+                      <CheckSquare className="w-3.5 h-3.5 text-[#D3122A]" /> Backup Concluído com Sucesso!
+                    </p>
+                    <p><strong>Ficheiro:</strong> {backupResult.backupFile}</p>
+                    <p><strong>Tamanho:</strong> {backupResult.size}</p>
+                    <p><strong>Conteúdo:</strong> {backupResult.membersCount} militantes, {backupResult.logsCount} registos de segurança</p>
+                  </div>
+                  {backupResult.snapshot && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadBackupJson}
+                      className="w-full py-1.5 bg-[#D3122A] hover:bg-red-700 text-white font-bold rounded-md text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Download className="w-3 h-3" />
+                      Descarregar Snapshot JSON
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -611,8 +669,11 @@ export default function AdminSystemCentre() {
                 <span className="text-emerald-600 font-bold">{settings.licenseExpires}</span>
               </div>
 
-              <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-100 text-[10px] text-emerald-800 leading-normal font-mono text-center">
-                <strong>Plano Ativo:</strong> Gold Elite Enterprise Multi-Tenant (SLA Ativo e Verificado)
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[10px] text-slate-700 leading-normal font-mono text-center">
+                <strong>Estado da Licença:</strong>{" "}
+                {settings.licenseExpires
+                  ? `Registada — válida até ${settings.licenseExpires}`
+                  : "Sem data de expiração definida"}
               </div>
             </div>
           </div>
@@ -620,6 +681,17 @@ export default function AdminSystemCentre() {
         </div>
 
       </div>
+
+      <ConfirmModal
+        open={confirmCleanupOpen}
+        title="Executar Limpeza da Base de Dados"
+        message="Esta ação remove registos de teste não reais mantendo os militantes autenticados. Deseja prosseguir?"
+        confirmLabel="Executar Limpeza"
+        variant="warning"
+        loading={cleaningUp}
+        onConfirm={handleConfirmCleanup}
+        onCancel={() => setConfirmCleanupOpen(false)}
+      />
     </div>
   );
 }

@@ -29,14 +29,6 @@ export default function CertificateVerificationModal({
     if (initialMilitantNo) {
       setSearchTerm(initialMilitantNo);
       handleVerify(initialMilitantNo);
-    } else if (members.length > 0 && !verifiedMember) {
-      // Find first certified member by default for demonstration
-      const firstCertified = members.find(m => (m.completedCourses?.length || 0) >= (courses.length || 1));
-      if (firstCertified) {
-        setSearchTerm(firstCertified.membershipNo);
-        setVerifiedMember(firstCertified);
-        setSearched(true);
-      }
     }
   }, [initialMilitantNo, members, courses]);
 

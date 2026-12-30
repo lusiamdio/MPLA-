@@ -198,8 +198,8 @@ export default function PublicWebsite({
       committee: "national",
       bio_pt: "Líder supremo e Primeiro Secretário da comissão executiva do comité do Partido MPLA na África do Sul, guiando a integração, filiação digital e apoio consular.",
       bio_en: "Leader and First Secretary of the executive committee of the MPLA Party Committee in South Africa, guiding integration, digital enrollment, and consular support.",
-      speech_pt: "A nossa missão em toda a África do Sul é fortalecer a unidade da comunidade angolana através de inovação, amparo social e cooperação patriótica. Contacto: +27 82 555 9011 | Email: contactar@mplaas.co.za",
-      speech_en: "Our mission across South Africa is to strengthen the unity of the Angolan community through innovation, social support, and patriotic cooperation. Contact: +27 82 555 9011 | Email: contactar@mplaas.co.za",
+      speech_pt: "A nossa missão em toda a África do Sul é fortalecer a unidade da comunidade angolana através de inovação, amparo social e cooperação patriótica. Contacto: +27 82 555 9011 | Email: francisco.carlos@mplaafricadosul.co.za",
+      speech_en: "Our mission across South Africa is to strengthen the unity of the Angolan community through innovation, social support, and patriotic cooperation. Contact: +27 82 555 9011 | Email: francisco.carlos@mplaafricadosul.co.za",
       photo: mplaPptImg
     },
     {
@@ -580,87 +580,8 @@ export default function PublicWebsite({
     }
   }, [selectedArticle]);
 
-  // Curated current publicly available news about MPLA and the Diaspora
-  const defaultArticles = [
-    {
-      title_pt: "Convocação Oficial do IX Congresso Ordinário do MPLA: Renovação de Mandatos e Rumo a 2027",
-      title_en: "Official Call for MPLA's 9th Ordinary Congress: Mandate Renewal and Roadmap to 2027",
-      category_pt: "CONGRESSO NACIONAL",
-      category_en: "NATIONAL CONGRESS",
-      date: "28 Set 2026",
-      readTime: "5 min read",
-      image: "/src/assets/images/IMG_6400.JPG",
-      desc_pt: "O Bureau Político e o Comité Central confirmaram o IX Congresso Ordinário para 9 e 10 de Dezembro de 2026 em Luanda, reunindo mais de 3.000 delegados sob o lema 'MPLA – Compromisso com o Povo, Confiança no Futuro'.",
-      desc_en: "The Political Bureau and Central Committee confirmed the 9th Ordinary Congress for December 9-10, 2026 in Luanda, gathering over 3,000 delegates under the motto 'MPLA – Commitment to the People, Trust in the Future'.",
-      content_pt: "O Comité Central do MPLA anunciou formalmente a realização do seu IX Congresso Ordinário para os dias 9 e 10 de Dezembro de 2026, na capital do país, Luanda. Com a presença estimada de cerca de 3.000 delegados oriundos das 18 províncias angolanas e das diversas estruturas partidárias na diáspora internacional, o conclave decorrerá sob o lema 'MPLA – Compromisso com o Povo, Confiança no Futuro'.\n\nEntre as novidades centrais deste congresso destaca-se a directiva que reserva pelo menos 15% dos futuros membros do Comité Central diretamente para militantes provenientes das bases do partido. As conferências municipais e provinciais, incluindo a 14ª Conferência Provincial Ordinária de Luanda, marcam a renovação democrática e a consolidação programática com vista aos grandes desafios sociais, económicos e políticos de Angola.",
-      content_en: "The MPLA Central Committee formally announced its 9th Ordinary Congress for December 9-10, 2026, in the capital city of Luanda. Bringing together approximately 3,000 delegates representing all 18 Angolan provinces and overseas diaspora structures, the congress is convened under the motto 'MPLA – Commitment to the People, Trust in the Future'.\n\nA key innovation is the directive ensuring that at least 15% of the next Central Committee will be elected directly from grassroots party branches. Municipal and provincial conferences—including the 14th Luanda Provincial Conference—reinforce democratic renewal and programmatic cohesion as the party shapes Angola's socio-economic and political priorities."
-    },
-    {
-      title_pt: "João Lourenço Valida Recandidatura à Liderança do MPLA com Mais de 11 Mil Subscrições",
-      title_en: "João Lourenço Formalizes Re-Election Bid for MPLA Presidency Backed by 11,000 Signatures",
-      desc_pt: "Com ampla sustentação das estruturas provinciais e das bases militantes, o Presidente do partido formalizou a recandidatura com foco na estabilidade governativa e diversificação produtiva.",
-      desc_en: "Backed by broad provincial endorsement and grassroots party members, the Party President formalized his re-election candidacy focusing on institutional stability and productive diversification.",
-      category_pt: "LIDERANÇA",
-      category_en: "LEADERSHIP",
-      date: "26 Set 2026",
-      readTime: "4 min read",
-      image: "/src/assets/images/Comitee.jpg",
-      content_pt: "A Comissão Nacional de Mandatos validou formalmente a candidatura de João Lourenço à presidência do MPLA para o próximo mandato, após a verificação rigorosa de mais de 11.000 assinaturas subscritas por militantes de todo o território nacional e das estruturas na diáspora.\n\nAo reafirmar a sua determinação em continuar a liderar a força política histórica de Angola, João Lourenço sublinhou a prioridade de preservar a coesão interna do partido, aprofundar as reformas económicas estruturais e acelerar o desenvolvimento de infraestruturas essenciais para a melhoria do nível de vida das populações.",
-      content_en: "The National Mandates Commission officially validated João Lourenço's candidacy for the MPLA presidency for the forthcoming term, following the rigorous verification of more than 11,000 member endorsements nationwide and across foreign branches.\n\nReaffirming his commitment to guiding Angola's leading political movement, João Lourenço highlighted the preservation of internal cohesion, deepening structural economic reforms, and accelerating critical infrastructure development to enhance citizens' quality of life."
-    },
-    {
-      title_pt: "Comité do MPLA na África do Sul Realiza Conferência de Balanço e Reforça Apoio Consular à Comunidade",
-      title_en: "MPLA Committee in South Africa Holds Review Conference and Expands Consular Community Support",
-      desc_pt: "Reunião plenária em Joanesburgo e Cidade do Cabo estrutura novas medidas para regularização documental, emissão do cartão digital e assistência a famílias e estudantes angolanos.",
-      desc_en: "Plenary assembly across Johannesburg and Cape Town sets out key initiatives for residence visa regularizations, digital member card rollouts, and student assistance.",
-      category_pt: "DIÁSPORA SADC",
-      category_en: "SADC DIASPORA",
-      date: "22 Set 2026",
-      readTime: "4 min read",
-      image: "/src/assets/images/IMG_6401.JPG",
-      content_pt: "A Comunidade Angolana e o Comité do MPLA na África do Sul realizaram a sua V Conferência Ordinária de Balanço e Renovação de Mandatos, coordenada em articulação direta com a representação do Bureau Político do Comité Central para a Diáspora. A conferência elegeu os novos corpos diretivos e estabeleceu as metas prioritárias de apoio cívico.\n\nEntre as decisões centrais figura a criação de um gabinete permanente de auxílio à regularização de autorizações de residência e vistos sul-africanos, em estreita colaboração com os Consulados Gerais de Joanesburgo e da Cidade do Cabo, além do lançamento massivo da emissão do novo Cartão Digital de Militante com validação biométrica.",
-      content_en: "The Angolan Community and MPLA Committee in South Africa held their 5th Ordinary Review and Mandate Renewal Conference, coordinated directly with the Central Committee Political Bureau Diaspora Oversight Group. The conference elected new leadership bodies and established priority targets for civic support.\n\nKey resolutions include creating a permanent desk to facilitate South African residence permits and visa paperwork in close partnership with the Consulates General in Johannesburg and Cape Town, alongside deploying the new Digital Membership Card with secure verification."
-    },
-    {
-      title_pt: "Diplomacia Económica: Angola Defende na 81ª Assembleia Geral da ONU Parcerias na SADC e Corredor do Lobito",
-      title_en: "Economic Diplomacy: Angola Advocates at 81st UN General Assembly for SADC Trade and Lobito Corridor",
-      desc_pt: "Em Nova Iorque, a representação angolana apelou à reforma da arquitetura financeira internacional e destacou os corredores ferroviários como motor de integração da África Austral.",
-      desc_en: "In New York, the Angolan representation called for international financial architecture reform and highlighted railway corridors as catalysts for Southern African integration.",
-      category_pt: "RELAÇÕES EXTERNAS",
-      category_en: "EXTERNAL RELATIONS",
-      date: "20 Set 2026",
-      readTime: "4 min read",
-      image: "/src/assets/images/mpla_supporters_background_1784328681804.jpg",
-      content_pt: "Durante o debate geral da 81ª Sessão da Assembleia Geral das Nações Unidas em Nova Iorque, a diplomacia de Angola enfatizou a necessidade imperativa de mecanismos de financiamento mais justos e acessíveis para as economias emergentes do continente africano.\n\nFoi sublinhado o papel estruturante de Angola como ponte comercial e logística da SADC, com destaque para a modernização do Corredor do Lobito, que liga o Oceano Atlântico ao cinturão mineiro da RDC e Zâmbia, potenciando oportunidades conjuntas de investimento com a África do Sul e outros parceiros estratégicos.",
-      content_en: "Addressing the General Debate of the 81st UN General Assembly in New York, Angolan diplomacy emphasized the urgent necessity for more equitable and accessible financing mechanisms tailored to African developing economies.\n\nAngola's pivotal role as a commercial and logistics gateway for SADC was underscored, drawing attention to the modernization of the Lobito Corridor connecting the Atlantic Ocean to the regional copperbelt, unlocking bilateral investment synergies with South Africa and international partners."
-    },
-    {
-      title_pt: "JMPLA e OMA Dinamizam Fórum de Empreendedorismo Juvenil e Assistência Social em Gauteng",
-      title_en: "JMPLA and OMA Launch Youth Entrepreneurship and Social Support Forum in Gauteng",
-      desc_pt: "Dezenas de estudantes e jovens profissionais participaram no ciclo de debates sobre inserção no mercado de trabalho sul-africano e projectos de desenvolvimento comunitário.",
-      desc_en: "Dozens of students and young professionals participated in dialogue sessions addressing career access in South Africa and grassroots community development.",
-      category_pt: "JUVENTUDE & OMA",
-      category_en: "YOUTH & OMA",
-      date: "15 Set 2026",
-      readTime: "3 min read",
-      image: "/src/assets/images/PPT.jpeg",
-      content_pt: "As organizações de massa do MPLA na África do Sul (JMPLA e OMA) uniram esforços para realizar uma jornada multidisciplinar em Joanesburgo voltada para o empoderamento económico e cívico da juventude angolana residente no país.\n\nO encontro abordou estratégias práticas de validação de diplomas académicos nas universidades sul-africanas, criação de cooperativas juvenis de serviços digitais e campanhas solidárias para amparar famílias vulneráveis em situação de emergência habitacional e alimentar.",
-      content_en: "The mass organizations of the MPLA in South Africa (JMPLA and OMA) joined forces in Johannesburg to hold a multi-faceted summit dedicated to the civic and economic empowerment of the resident Angolan youth.\n\nThe forum examined practical strategies for foreign academic degree equivalencies in South African tertiary institutions, establishing youth service cooperatives, and grassroots solidarity campaigns aiding vulnerable families with shelter and food security."
-    },
-    {
-      title_pt: "MPLA e ANC Reafirmam Aliança Histórica e Compromisso com a Estabilidade na Região Austral",
-      title_en: "MPLA and ANC Reaffirm Historic Alliance and Mutual Commitment to Southern African Stability",
-      desc_pt: "Delegações partidárias de Angola e da África do Sul reuniram-se para estreitar os laços de fraternidade política e coordenação regional na SADC.",
-      desc_en: "Party delegations from Angola and South Africa met to strengthen fraternal political bonds and regional coordination across the SADC block.",
-      category_pt: "COOPERAÇÃO BILATERAL",
-      category_en: "BILATERAL COOPERATION",
-      date: "08 Set 2026",
-      readTime: "3 min read",
-      image: "/src/assets/images/IMG_6218.JPG",
-      content_pt: "Representantes do MPLA e do African National Congress (ANC) reiteraram a profundidade das relações históricas que unem os dois movimentos de libertação desde a luta comum contra o regime do apartheid e o colonialismo na África Austral.\n\nO encontro enfatizou a importância da concertação política contínua para assegurar a paz na República Democrática do Congo e em Cabo Delgado, bem como o incremento do intercâmbio comercial e da livre circulação segura de cidadãos no espaço regional.",
-      content_en: "Delegations from the MPLA and the African National Congress (ANC) reaffirmed their deep historical partnership rooted in their shared struggle against apartheid and colonialism across Southern Africa.\n\nThe meeting highlighted continuous political consultations to foster peace in the DRC and Cabo Delgado, while advancing cross-border commerce and safe mobility for citizens throughout the region."
-    }
-  ];
+  // Articles loaded dynamically from /api/news/gemini
+  const defaultArticles: any[] = [];
 
   const [newsArticles, setNewsArticles] = useState<any[]>(defaultArticles);
   const [tickerNews, setTickerNews] = useState<string>("");
@@ -694,11 +615,7 @@ export default function PublicWebsite({
     if (geminiNewsRaw) {
       setTickerNews(language === "PT" ? geminiNewsRaw.ticker_pt : geminiNewsRaw.ticker_en);
     } else {
-      setTickerNews(
-        language === "PT" 
-          ? "• IX Congresso Ordinário do MPLA agendado para 9-10 de Dezembro de 2026 em Luanda • João Lourenço formaliza recandidatura à liderança do partido • Comité do MPLA na África do Sul reforça assistência à regularização documental • Angola destaca na 81ª AG da ONU parcerias na SADC e Corredor do Lobito • JMPLA e OMA expandem acções sociais"
-          : "• MPLA 9th Ordinary Congress scheduled for December 9-10, 2026 in Luanda • João Lourenço formalizes re-election bid for party leadership • MPLA South Africa Committee strengthens document regularization support • Angola highlights SADC partnerships and Lobito Corridor at 81st UN General Assembly • JMPLA and OMA expand diaspora social campaigns"
-      );
+      setTickerNews("");
     }
   }, [language, geminiNewsRaw]);
 
@@ -1677,7 +1594,7 @@ export default function PublicWebsite({
                 </div>
                 <div className="flex items-center gap-2">
                   <Mail className="w-4 h-4 text-[#D4AF37]" />
-                  <span className="truncate">contactar@mplaas.co.za</span>
+                  <a href="mailto:francisco.carlos@mplaafricadosul.co.za" className="truncate hover:text-amber-300 hover:underline">francisco.carlos@mplaafricadosul.co.za</a>
                 </div>
                 <div className="flex items-center gap-2">
                   <MapPin className="w-4 h-4 text-[#D4AF37]" />
@@ -2330,41 +2247,7 @@ export default function PublicWebsite({
                 </div>
 
                 <div className="space-y-4">
-                  {[
-                    {
-                      id: "trend-1",
-                      rank: "01",
-                      title_pt: "O IX Congresso Ordinário e a Participação das Bases no Comité Central",
-                      title_en: "The 9th Ordinary Congress and Grassroots Representation in the Central Committee",
-                      author: "Dr. Adelino Chipanzenda",
-                      authorTitle_pt: "Cientista Político e Especialista em Governação",
-                      authorTitle_en: "Political Scientist & Governance Specialist",
-                      content_pt: "A garantia de 15% das vagas do Comité Central atribuídas directamente às estruturas de base constitui uma viragem qualitativa profunda na representatividade partidária, oxigenando o debate de ideias com vista ao pleito de 2027.",
-                      content_en: "Reserving 15% of Central Committee seats for grassroots militants marks a profound qualitative shift in party democracy, invigorating political dialogue toward the 2027 general elections."
-                    },
-                    {
-                      id: "trend-2",
-                      rank: "02",
-                      title_pt: "A Diáspora Angolana na África do Sul como Ponte de Investimento na SADC",
-                      title_en: "The Angolan Diaspora in South Africa as an Investment Gateway for SADC",
-                      author: "Dra. Elisa dos Santos",
-                      authorTitle_pt: "Economista e Coordenadora de Cooperação Regional",
-                      authorTitle_en: "Economist & Regional Cooperation Lead",
-                      content_pt: "O Corredor do Lobito e a consolidação do comércio bilateral abrem oportunidades sem paralelo para a comunidade empresarial angolana radicada em Gauteng e Western Cape participar na diversificação económica nacional.",
-                      content_en: "The Lobito Corridor and expanding bilateral commerce unlock unparalleled opportunities for the Angolan business community across Gauteng and the Western Cape to fuel non-oil diversification."
-                    },
-                    {
-                      id: "trend-3",
-                      rank: "03",
-                      title_pt: "Regularização Migratória e Cidadania Digital: Uma Vitória para a Comunidade",
-                      title_en: "Immigration Regularization and Digital Citizenship: A Win for the Community",
-                      author: "Militante Manuel Neto",
-                      authorTitle_pt: "Assessor para Assuntos Comunitários",
-                      authorTitle_en: "Advisor for Community Affairs",
-                      content_pt: "A articulação estreita entre o Comité do MPLA na África do Sul e os serviços consulares demonstra como a proximidade institucional resolve problemas reais de passaportes, vistos e matrículas escolares.",
-                      content_en: "Close coordination between the MPLA Committee in South Africa and consular teams demonstrates how responsive institutional presence resolves real issues regarding passports, visas, and school enrollments."
-                    }
-                  ].map((trend, i) => (
+                  {[].map((trend: any, i: number) => (
                     <div 
                       key={trend.id} 
                       className="group flex gap-3 text-left pb-3 last:pb-0"
@@ -3134,10 +3017,22 @@ export default function PublicWebsite({
                 <Phone className="w-4 h-4 text-[#D4AF37] shrink-0" />
                 <span>+27 11 555 0192</span>
               </p>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <p className="flex items-center gap-2">
                   <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                  <span>contactar@mplaas.co.za</span>
+                  <a href="mailto:francisco.carlos@mplaafricadosul.co.za" className="hover:text-[#D4AF37] hover:underline break-all">francisco.carlos@mplaafricadosul.co.za</a>
+                </p>
+                <p className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                  <a href="mailto:dip@mplaafricadosul.co.za" className="hover:text-[#D4AF37] hover:underline break-all">dip@mplaafricadosul.co.za</a>
+                </p>
+                <p className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                  <a href="mailto:communidade@mplaafricadosul.co.za" className="hover:text-[#D4AF37] hover:underline break-all">communidade@mplaafricadosul.co.za</a>
+                </p>
+                <p className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                  <a href="mailto:secretariado@mplaafricadosul.co.za" className="hover:text-[#D4AF37] hover:underline break-all">secretariado@mplaafricadosul.co.za</a>
                 </p>
               </div>
               <p className="flex items-center gap-2">
@@ -3413,7 +3308,7 @@ export default function PublicWebsite({
             © 2026 MPLA AFRICA DO SUL. Todos os direitos reservados. Em conformidade com a Carta Constitucional.
           </span>
           <div className="text-xs font-medium text-slate-300 flex flex-wrap items-center justify-center gap-2">
-            <span>Developed by <strong className="text-white">NeuroGrowth Labs</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#D4AF37] font-mono hover:underline font-bold">neuroaidev.co.za</a></span>
+            <span>Developed by <strong className="text-white">Neuro AI Development</strong> <a href="https://neuroaidev.co.za" target="_blank" rel="noopener noreferrer" className="text-[#D4AF37] font-mono hover:underline font-bold">neuroaidev.co.za</a></span>
             <span className="text-slate-600 hidden sm:inline">•</span>
             <span className="font-mono text-[10px] text-amber-300 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">Portal ID: M-1791641184163-SSL-2026</span>
           </div>

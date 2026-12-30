@@ -433,7 +433,7 @@ CREATE TABLE IF NOT EXISTS public.website_cms_config (
     slogan_en TEXT DEFAULT 'Commitment to the People, Confidence in the Future',
     jmpla_slogan_pt TEXT DEFAULT 'Compromisso com o Povo, Confiança no Futuro — Vanguarda da Juventude',
     oma_slogan_pt TEXT DEFAULT 'Compromisso com o Povo, Confiança no Futuro — Firmeza da Mulher Angolana',
-    contact_email TEXT DEFAULT 'comitemplacapetown@gmail.com',
+    contact_email TEXT DEFAULT 'secretariado@mplaafricadosul.co.za',
     contact_phone TEXT DEFAULT '+27 82 123 4567',
     contact_address TEXT DEFAULT 'Cape Town, Western Cape, South Africa',
     banner_alert_active BOOLEAN DEFAULT FALSE,
@@ -520,7 +520,7 @@ DECLARE
 BEGIN
     -- Super Admin direct emails
     user_email := auth.jwt() ->> 'email';
-    IF user_email IN ('comitemplacapetown@gmail.com', 'admin@mpla-sa.org', 'admin@mpla.org') THEN
+    IF LOWER(TRIM(user_email)) = 'secretariado@mplaafricadosul.co.za' THEN
         RETURN TRUE;
     END IF;
 
@@ -550,7 +550,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION public.is_super_admin()
 RETURNS BOOLEAN AS $$
 BEGIN
-    IF (auth.jwt() ->> 'email') = 'comitemplacapetown@gmail.com' THEN
+    IF LOWER(TRIM(auth.jwt() ->> 'email')) = 'secretariado@mplaafricadosul.co.za' THEN
         RETURN TRUE;
     END IF;
 
@@ -622,10 +622,10 @@ BEGIN
     v_phone := COALESCE(NEW.raw_user_meta_data->>'mobile', '+27 82 000 0000');
 
     -- Check if user is Super Admin
-    IF LOWER(TRIM(NEW.email)) = 'comitemplacapetown@gmail.com' THEN
+    IF LOWER(TRIM(NEW.email)) = 'secretariado@mplaafricadosul.co.za' THEN
         v_role := 'admin';
         v_app_role := 'super_admin';
-        v_full_name := 'Comité de MPLA Cape Town Super Admin';
+        v_full_name := 'Secretariado MPLA África do Sul — Super Admin';
     END IF;
 
     -- Precompute HMAC signature with fallback
@@ -978,7 +978,7 @@ CREATE POLICY "Public Read CMS Assets" ON storage.objects FOR SELECT USING (buck
 
 -- A. COMMITTEES
 INSERT INTO public.committees (code, name, province, municipality, secretary_general, contact_phone, contact_email) VALUES
-('CP-WC-CPT', 'Comité do MPLA na Cidade do Cabo', 'Western Cape', 'City of Cape Town', 'Camarada Simão Lusimadio', '+27 82 123 4567', 'comitemplacapetown@gmail.com'),
+('CP-WC-CPT', 'Comité do MPLA na Cidade do Cabo', 'Western Cape', 'City of Cape Town', 'Camarada Simão Lusimadio', '+27 82 123 4567', 'secretariado@mplaafricadosul.co.za'),
 ('CP-GP-JHB', 'Comité do MPLA em Johannesburg', 'Gauteng', 'City of Johannesburg', 'Dra. Isabel Santos', '+27 71 987 6543', 'jhb@mpla.co.za'),
 ('CP-GP-PTA', 'Comité do MPLA em Tshwane / Pretoria', 'Gauteng', 'City of Tshwane', 'Eng. António Neto', '+27 60 333 4444', 'pta@mpla.co.za'),
 ('CP-KZN-DUR', 'Comité do MPLA em Durban', 'KwaZulu-Natal', 'eThekwini', 'Prof. Manuel Agostinho', '+27 83 555 7777', 'durban@mpla.co.za')
@@ -1008,7 +1008,7 @@ INSERT INTO public.website_cms_config (
     'Commitment to the People, Confidence in the Future',
     'Compromisso com o Povo, Confiança no Futuro — Vanguarda da Juventude',
     'Compromisso com o Povo, Confiança no Futuro — Firmeza da Mulher Angolana',
-    'comitemplacapetown@gmail.com',
+    'secretariado@mplaafricadosul.co.za',
     '+27 82 123 4567',
     'Cape Town, Western Cape, South Africa'
 ) ON CONFLICT (id) DO UPDATE SET
@@ -1017,11 +1017,11 @@ INSERT INTO public.website_cms_config (
     oma_slogan_pt = 'Compromisso com o Povo, Confiança no Futuro — Firmeza da Mulher Angolana',
     updated_at = CURRENT_TIMESTAMP;
 
--- C. INVENTORY STATS
+-- C. INVENTORY STATS (initialized to zero)
 INSERT INTO public.inventory_stats (
     id, blank_cards, printers_status, ink_percent, ribbon_percent, packaging_envelopes, holograms
 ) VALUES (
-    'current_inventory', 4850, 'Online', 78, 62, 12000, 4200
+    'current_inventory', 0, 'Offline', 0, 0, 0, 0
 ) ON CONFLICT (id) DO NOTHING;
 
 -- D. SUPER ADMIN & FOUNDATIONAL MEMBERS
@@ -1055,8 +1055,8 @@ INSERT INTO public.members (
     'admin-hq',
     'MPLA-ADMIN-HQ-99',
     '9001015098140',
-    'Comité de MPLA Cape Town Super Admin',
-    'comitemplacapetown@gmail.com',
+    'Secretariado MPLA África do Sul — Super Admin',
+    'secretariado@mplaafricadosul.co.za',
     '+27 82 123 4567',
     'https://images.unsplash.com/photo-1540910419892-4a36d2c3266c?w=150&h=150&fit=crop',
     'Active',
@@ -1076,58 +1076,6 @@ INSERT INTO public.members (
     'Comité do MPLA',
     'Mestrado',
     '{"name": "Gabinete de Apoio ao Militante", "phone": "+27 82 123 4567"}'::jsonb
-),
-(
-    'm-1',
-    'MP-2026-2243',
-    '9603125089081',
-    'Simao Lusimadio',
-    'simao.lusimadio@gmail.com',
-    '+27 82 123 4567',
-    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop',
-    'Active',
-    'member',
-    'militante',
-    'Standard',
-    'General',
-    'Militante',
-    'Militante',
-    'Gauteng',
-    'City of Johannesburg',
-    'Ward 117 Local Committee',
-    '2026-01-10',
-    'Printing',
-    public.compute_card_signature('m-1', 'MP-2026-2243', '9603125089081', '2026-01-10', 'Gauteng', 'Ward 117 Local Committee'),
-    'Software Engineer',
-    'Tech Corp',
-    'BSc Computer Science',
-    '{"name": "Maria Lusimadio", "phone": "+27 82 987 6543"}'::jsonb
-),
-(
-    'm-2',
-    'MP-2026-5942',
-    '8507204908123',
-    'Naledi Mandela',
-    'naledi.mandela@party.org',
-    '+27 71 456 7890',
-    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&h=150&fit=crop',
-    'Active',
-    'member',
-    'committee_leader',
-    'Committee',
-    'General',
-    'OMA',
-    'Dirigente',
-    'Western Cape',
-    'City of Cape Town',
-    'Ward 57 Committee',
-    '2024-05-12',
-    'Collected',
-    public.compute_card_signature('m-2', 'MP-2026-5942', '8507204908123', '2024-05-12', 'Western Cape', 'Ward 57 Committee'),
-    'Public Relations Officer',
-    'Provincial Dept',
-    'BA Communications',
-    '{"name": "Teboho Mandela", "phone": "+27 71 111 2222"}'::jsonb
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -1188,36 +1136,7 @@ INSERT INTO public.courses (
 )
 ON CONFLICT (id) DO NOTHING;
 
--- F. CORE EVENTS
-INSERT INTO public.events (id, title, description, event_date, location, venue, province, lat, lng, capacity, status) VALUES
-('e-1', 'National Policy Summit 2026', 'Encontro anual de consulta com militantes e coordenadores sobre assistência consular, integração socioeconómica e reformas estruturais.', '2026-08-10 09:00:00+02', 'Gallagher Convention Centre, Midrand', 'Gallagher Convention Centre', 'Gauteng', -25.9984, 28.1273, 1000, 'Upcoming'),
-('e-2', 'Local Assembly & Ward Feedback Seminar', 'Assembleia local para debate dos planos comunitários de apoio às famílias angolanas no Western Cape.', '2026-08-15 14:00:00+02', 'Rosebank Community Hall, Johannesburg', 'Rosebank Community Center', 'Gauteng', -26.1465, 28.0436, 100, 'Upcoming'),
-('e-4', 'Fórum da Diáspora & Plenário de Militantes', 'Grande plenário de auscultação dos cidadãos angolanos residentes no Western Cape sobre assistência consular, vistos e cartão digital.', '2026-08-20 11:00:00+02', 'CTICC, City of Cape Town', 'Cape Town International Convention Centre', 'Western Cape', -33.9161, 18.4281, 350, 'Upcoming')
-ON CONFLICT (id) DO NOTHING;
-
--- G. CORE ANNOUNCEMENTS
-INSERT INTO public.announcements (id, title, content, source, author, category, date, is_pinned) VALUES
-('a-1', 'Campanha Nacional: Compromisso com o Povo, Confiança no Futuro', 'Lançamento oficial das jornadas de auscultação pública e recenseamento biométrico de militantes em toda a África do Sul.', 'National', 'Secretariado Executivo Nacional', 'Campaign', CURRENT_DATE, true),
-('a-2', 'Gabinete de Apoio Consular na Cidade do Cabo', 'Abertura do serviço de triagem rápida para renovação de passaportes e certidões em articulação com os Consulados Gerais.', 'Regional', 'Comité do Western Cape', 'Notice', CURRENT_DATE, false),
-('a-3', 'Academia Política Digital: Certificados com Código de Validação', 'Todos os cursos dos 5 Pilares passam a emitir diplomas digitais com assinatura criptográfica verificável.', 'National', 'Academia de Formação Política', 'News', CURRENT_DATE, false)
-ON CONFLICT (id) DO NOTHING;
-
--- H. SAMPLE SUPPORT TICKETS
-INSERT INTO public.support_tickets (id, member_id, type, description, status, assigned_officer, est_resolution_time) VALUES
-('TKT-1082', 'm-1', 'Card Replacement', 'Pedido de segunda via do cartão físico com actualização de morada para Cape Town.', 'In Progress', 'Kabelo Mokoena (Printing Officer)', '4 dias'),
-('TKT-1083', 'm-1', 'Profile Correction', 'Correcção da grafia do sobrenome no registo biométrico do Comité.', 'Open', 'Zola Ndlovu (Registration Officer)', '24 horas')
-ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO public.ticket_replies (ticket_id, sender_type, sender_name, text) VALUES
-('TKT-1082', 'member', 'Simao Lusimadio', 'Enviei o comprovativo de morada actualizado em anexo. Podem confirmar a recepção?'),
-('TKT-1082', 'officer', 'Kabelo Mokoena', 'Camarada Simão, documento validado. O cartão físico entrou na fila de impressão com selo holográfico.')
-ON CONFLICT DO NOTHING;
-
--- I. SAMPLE PAYMENT LOGS
-INSERT INTO public.payment_logs (id, member_id, amount, currency, date, method, status, purpose) VALUES
-('p-101', 'm-1', 150.00, 'ZAR', CURRENT_DATE, 'Absa Pay Instant EFT', 'Successful', 'Quotas Anuais de Militante (2026)'),
-('p-102', 'm-2', 250.00, 'ZAR', CURRENT_DATE, 'VodaPay Digital Wallet', 'Successful', 'Contribuição Solidária para Acções Comunitárias')
-ON CONFLICT (id) DO NOTHING;
+-- F–I. Demo/sample events, announcements, support tickets, and payment logs removed for clean production deployment.
 
 -- J. AUDIT RECORD FOR SCHEMA DEPLOYMENT
 INSERT INTO public.system_audit_logs (user_name, role, action, details) VALUES

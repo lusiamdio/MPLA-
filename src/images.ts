@@ -160,21 +160,11 @@ export const HERO_SLIDE_1 = "https://images.unsplash.com/photo-1541872703-74c5e4
 export const HERO_SLIDE_2 = "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=1200&q=80";
 export const HERO_SLIDE_3 = "https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&fit=crop&w=1200&q=80";
 
-// 5. Registration Profile Photo Samples
-export const PHOTO_SAMPLES = [
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&h=300&q=80",
-  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=300&h=300&q=80",
-  "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=300&h=300&q=80",
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=300&h=300&q=80"
-];
+// 5. Registration Profile Photo Samples (removed mock stock photos)
+export const PHOTO_SAMPLES: string[] = [];
 
-// 6. Registration Cover Photo Samples
-export const COVER_SAMPLES = [
-  "https://images.unsplash.com/photo-1541872703-74c5e44368f9?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1526778548025-fa2f459cd5c1?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1200&q=80",
-  "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80"
-];
+// 6. Registration Cover Photo Samples (removed mock stock photos)
+export const COVER_SAMPLES: string[] = [];
 
 // 7. Gallery & Event Images
 export const GALLERY_IMAGES = [

@@ -5,8 +5,13 @@ import {
   Layers2, Users2, BarChart, AlertCircle, ShieldAlert, Cpu, DollarSign
 } from "lucide-react";
 import { safeFetchJson } from "../utils/safeFetch";
+import { SystemAuditLog } from "../types";
 
-export default function AdminIntegrationCentre() {
+interface AdminIntegrationCentreProps {
+  auditLogs?: SystemAuditLog[];
+}
+
+export default function AdminIntegrationCentre({ auditLogs = [] }: AdminIntegrationCentreProps) {
   const [integrations, setIntegrations] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [testingKey, setTestingKey] = useState<string | null>(null);
@@ -268,6 +273,8 @@ export default function AdminIntegrationCentre() {
     }
   ];
 
+  const enabledCount = integrationSchema.filter(item => integrations[item.key]?.enabled).length;
+
   return (
     <div className="space-y-6" id="integration-centre">
       {/* HEADER BAR */}
@@ -283,7 +290,7 @@ export default function AdminIntegrationCentre() {
         </div>
         <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-800 font-mono font-bold text-[10px] rounded-lg tracking-wider uppercase">
           <Wifi className="w-3.5 h-3.5" />
-          Serviços: 100% Operacionais
+          {enabledCount} / {integrationSchema.length} Gateways Ativos
         </div>
       </div>
 
@@ -328,18 +335,24 @@ export default function AdminIntegrationCentre() {
 
         <div className="lg:col-span-4 bg-slate-950/50 p-4 rounded-lg border border-slate-800/80 space-y-4 flex flex-col justify-between">
           <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider font-mono text-slate-300">Registo de Tráfego API em Tempo Real</h4>
-            <div className="space-y-1.5 font-mono text-[10px] text-slate-400 leading-normal">
-              <p className="text-green-400">⚡ [09:12] Verificação de B.I.: CONFIRMADO (960312508...)</p>
-              <p className="text-slate-500">📥 [10:45] Envio de SMS concluído via Twilio S2</p>
-              <p className="text-slate-500">📎 [11:15] Foto de perfil enviada para o servidor na nuvem</p>
-              <p className="text-slate-500">💳 [12:30] Webhook recebido: Renovação de quota de militante</p>
+            <h4 className="text-xs font-bold uppercase tracking-wider font-mono text-slate-300">Atividade Recente do Sistema</h4>
+            <div className="space-y-1.5 font-mono text-[10px] text-slate-400 leading-normal max-h-40 overflow-y-auto">
+              {auditLogs.length === 0 ? (
+                <p className="text-slate-500 italic">Nenhum registo de atividade recente disponível.</p>
+              ) : (
+                auditLogs.slice(0, 6).map((log) => (
+                  <p key={log.id} className="text-slate-300 truncate" title={`${log.user}: ${log.action} — ${log.details}`}>
+                    <span className="text-amber-400">[{log.timestamp ? new Date(log.timestamp).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" }) : "--:--"}]</span>{" "}
+                    {log.action}: <span className="text-slate-400">{log.details}</span>
+                  </p>
+                ))
+              )}
             </div>
           </div>
 
           <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-[11px] text-slate-500 font-mono">
-            <span>Latência Média</span>
-            <span className="text-red-400 font-bold">14ms (Excelente)</span>
+            <span>Eventos Registados</span>
+            <span className="text-emerald-400 font-bold">{auditLogs.length}</span>
           </div>
         </div>
       </div>
@@ -415,20 +428,32 @@ export default function AdminIntegrationCentre() {
                     ))}
                   </div>
 
-                  {/* Test button & Ping feedback */}
-                  <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <button
-                      onClick={() => testConnection(item.key)}
-                      disabled={testingKey !== null}
-                      className="px-4 py-2 bg-slate-900 text-white font-bold text-[10px] rounded-lg tracking-wider uppercase hover:bg-slate-800 disabled:bg-slate-100 disabled:text-slate-400 transition cursor-pointer flex items-center gap-1.5"
-                    >
-                      {testingKey === item.key ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5" />
-                      )}
-                      Testar Conexão do Serviço
-                    </button>
+                  {/* Save & Test buttons */}
+                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSaveField(item.key)}
+                        disabled={saving}
+                        className="px-3.5 py-2 bg-[#D3122A] hover:bg-red-700 text-white font-bold text-[10px] rounded-lg tracking-wider uppercase disabled:opacity-50 transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <CheckCircle className="w-3.5 h-3.5" />
+                        Guardar Credenciais
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => testConnection(item.key)}
+                        disabled={testingKey !== null}
+                        className="px-3.5 py-2 bg-slate-900 text-white font-bold text-[10px] rounded-lg tracking-wider uppercase hover:bg-slate-800 disabled:bg-slate-100 disabled:text-slate-400 transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        {testingKey === item.key ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" />
+                        )}
+                        Testar Conexão
+                      </button>
+                    </div>
                     {saving && (
                       <span className="text-[10px] font-mono font-bold text-[#D3122A] animate-pulse">
                         ● A guardar alterações...

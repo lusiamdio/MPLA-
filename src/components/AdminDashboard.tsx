@@ -1,25 +1,63 @@
-import React, { useState } from "react";
-import { Member, SystemAuditLog, AdminNotification, SupportTicket } from "../types";
+import React, { useState, useMemo } from "react";
+import { Member, SystemAuditLog, AdminNotification, SupportTicket, LearningCourse, PartyEvent } from "../types";
 import { safePrintHtml } from "../lib/printUtils";
+import { escapeHtml, downloadCsvBlob, getInitials } from "../utils/htmlEscape";
+import AdminMemberModal from "./AdminMemberModal";
+import ConfirmModal from "./ConfirmModal";
 import { 
-  Users, CheckCircle, ShieldAlert, Clock, Search, MapPin, 
-  Trash2, ShieldOff, CheckSquare, XCircle, ChevronRight, 
-  AlertTriangle, Filter, FolderPlus, Compass, Bell, Check,
-  Download, FileText, Printer, QrCode, HelpCircle, MessageSquare,
-  Send, CheckCircle2
+  Users, CheckCircle, ShieldAlert, Clock, Search, 
+  Trash2, CheckSquare, ChevronRight, AlertTriangle, Compass, 
+  Bell, Check, Download, Printer, QrCode, HelpCircle, 
+  Send, Plus, Edit3, DollarSign, Square, CheckCircle2, X
 } from "lucide-react";
+
+const KNOWN_COMMITTEES = [
+  "Comité do MPLA na Cidade do Cabo",
+  "Comité de Johannesburg Central",
+  "Comité de Johannesburg",
+  "Comité de Cape Town",
+  "Comité de Pretoria",
+  "Comité de Durban",
+  "Comité de Luanda"
+];
 
 interface AdminDashboardProps {
   members: Member[];
   auditLogs: SystemAuditLog[];
   notifications?: AdminNotification[];
   tickets?: SupportTicket[];
+  courses?: LearningCourse[];
+  events?: PartyEvent[];
   onMarkNotificationAsRead?: (id: string) => void;
-  onUpdateMember: (id: string, updatedData: Partial<Member>) => void;
-  onDeleteMember: (id: string) => void;
+  onClearAllNotifications?: () => void;
+  onCreateMember?: (data: Partial<Member> & { password?: string }) => Promise<boolean>;
+  onUpdateMember: (id: string, updatedData: Partial<Member>) => Promise<boolean> | void;
+  onBulkUpdateMembers?: (ids: string[], action: string, value?: string) => Promise<boolean>;
+  onWaiveDues?: (id: string) => Promise<boolean>;
+  onResetMemberPassword?: (id: string, newPassword: string) => Promise<boolean>;
+  onDeleteMember: (id: string) => Promise<void> | void;
   onReplyTicket?: (ticketId: string, text: string) => void;
   onUpdateTicketStatus?: (ticketId: string, status: SupportTicket["status"], assignedOfficer?: string) => void;
   onOpenScanner?: () => void;
+}
+
+function MemberAvatar({ photo, name, size = "md" }: { photo?: string; name?: string; size?: "sm" | "md" | "lg" }) {
+  const cls = size === "sm" ? "w-5 h-5 text-[9px]" : size === "lg" ? "w-12 h-12 text-sm" : "w-9 h-9 text-[11px]";
+  if (photo) {
+    return (
+      <img
+        src={photo}
+        alt={name || "Militante"}
+        className={`${cls} rounded-full object-cover border border-slate-200 shadow-xs shrink-0`}
+        referrerPolicy="no-referrer"
+      />
+    );
+  }
+  return (
+    <div className={`${cls} rounded-full bg-[#C8102E] text-white font-bold flex items-center justify-center border border-slate-200 shadow-xs shrink-0`}>
+      {getInitials(name)}
+    </div>
+  );
 }
 
 export default function AdminDashboard({
@@ -27,8 +65,15 @@ export default function AdminDashboard({
   auditLogs,
   notifications = [],
   tickets = [],
+  courses = [],
+  events = [],
   onMarkNotificationAsRead,
+  onClearAllNotifications,
+  onCreateMember,
   onUpdateMember,
+  onBulkUpdateMembers,
+  onWaiveDues,
+  onResetMemberPassword,
   onDeleteMember,
   onReplyTicket,
   onUpdateTicketStatus,
@@ -40,6 +85,35 @@ export default function AdminDashboard({
   const [memberSearch, setMemberSearch] = useState("");
   const [provinceFilter, setProvinceFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [wingFilter, setWingFilter] = useState("All");
+
+  // Bulk selection state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkCommittee, setBulkCommittee] = useState("");
+  const [bulkLevel, setBulkLevel] = useState("Standard");
+  const [bulkLoading, setBulkLoading] = useState(false);
+
+  // Member Create / Edit modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<"create" | "edit">("create");
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+
+  // Confirm modal state (replaces window.confirm)
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    confirmLabel: string;
+    variant: "danger" | "warning" | "primary";
+    onConfirm: () => Promise<void> | void;
+  }>({
+    open: false,
+    title: "",
+    message: "",
+    confirmLabel: "Confirmar",
+    variant: "danger",
+    onConfirm: () => {}
+  });
 
   // Ticket management state
   const [ticketStatusFilter, setTicketStatusFilter] = useState<"All" | "Open" | "In Progress" | "Resolved" | "Closed">("All");
@@ -47,70 +121,168 @@ export default function AdminDashboard({
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [officerReplyText, setOfficerReplyText] = useState("");
 
-  // Selected region in geographic explorer
-  const [selectedProvince, setSelectedProvince] = useState<string>("Gauteng (África do Sul)");
-  const [selectedMuni, setSelectedMuni] = useState<string>("Johannesburgo");
+  // Selected region in dynamic geographic explorer
+  const [selectedProvince, setSelectedProvince] = useState<string>("");
+  const [selectedMuni, setSelectedMuni] = useState<string>("");
+
+  // Dynamic lists from live members
+  const provinceOptions = useMemo(() => {
+    const set = new Set<string>();
+    members.forEach(m => {
+      if (m.province) set.add(m.province);
+    });
+    return Array.from(set).sort();
+  }, [members]);
+
+  const committeeOptions = useMemo(() => {
+    const set = new Set<string>(KNOWN_COMMITTEES);
+    members.forEach(m => {
+      if (m.committee) set.add(m.committee);
+    });
+    return Array.from(set).sort();
+  }, [members]);
+
+  // Dynamic geographic hierarchy computed directly from real member records
+  const geoHierarchy = useMemo(() => {
+    const tree: Record<string, Record<string, Record<string, number>>> = {};
+    members.forEach(m => {
+      const prov = m.province || "Não Especificada";
+      const muni = m.municipality || "Não Especificado";
+      const comm = m.committee || "Sem Comité Atribuído";
+      if (!tree[prov]) tree[prov] = {};
+      if (!tree[prov][muni]) tree[prov][muni] = {};
+      tree[prov][muni][comm] = (tree[prov][muni][comm] || 0) + 1;
+    });
+    return tree;
+  }, [members]);
+
+  const activeProvince = selectedProvince && geoHierarchy[selectedProvince]
+    ? selectedProvince
+    : Object.keys(geoHierarchy)[0] || "";
+  const activeMuni = activeProvince && selectedMuni && geoHierarchy[activeProvince]?.[selectedMuni]
+    ? selectedMuni
+    : (activeProvince ? Object.keys(geoHierarchy[activeProvince])[0] || "" : "");
 
   // KPI Calculations
   const totalMembers = members.length;
   const activeCount = members.filter(m => m.status === "Active").length;
   const pendingCount = members.filter(m => m.status === "Pending Verification").length;
   const suspendedCount = members.filter(m => m.status === "Suspended").length;
-  const totalOutstanding = members.reduce((sum, m) => sum + m.outstandingBalance, 0);
+  const totalOutstanding = members.reduce((sum, m) => sum + (Number(m.outstandingBalance) || 0), 0);
 
   // Filtered members list
-  const filteredMembers = members.filter(m => {
-    const matchesSearch = m.fullName.toLowerCase().includes(memberSearch.toLowerCase()) || 
-                          m.membershipNo.toLowerCase().includes(memberSearch.toLowerCase()) ||
-                          m.nationalId.includes(memberSearch);
-    const matchesProvince = provinceFilter === "All" || m.province === provinceFilter;
-    const matchesStatus = statusFilter === "All" || m.status === statusFilter;
-    return matchesSearch && matchesProvince && matchesStatus;
-  });
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return members.filter(m => {
+      const matchesSearch = !q ||
+        (m.fullName || "").toLowerCase().includes(q) ||
+        (m.membershipNo || "").toLowerCase().includes(q) ||
+        (m.nationalId || "").toLowerCase().includes(q) ||
+        (m.email || "").toLowerCase().includes(q) ||
+        (m.mobile || "").toLowerCase().includes(q) ||
+        (m.committee || "").toLowerCase().includes(q) ||
+        (m.province || "").toLowerCase().includes(q);
+      const matchesProvince = provinceFilter === "All" || m.province === provinceFilter;
+      const matchesStatus = statusFilter === "All" || m.status === statusFilter;
+      const matchesWing = wingFilter === "All" || (m.organizationWing || "Militante") === wingFilter;
+      return matchesSearch && matchesProvince && matchesStatus && matchesWing;
+    });
+  }, [members, memberSearch, provinceFilter, statusFilter, wingFilter]);
 
   const pendingRegistrations = members.filter(m => m.status === "Pending Verification");
   const unreadNotifCount = notifications.filter(n => !n.read).length;
   const openTicketsCount = tickets.filter(t => t.status === "Open" || t.status === "In Progress").length;
 
-  // Export functions
+  const editingMember = editingMemberId ? members.find(m => m.id === editingMemberId) || null : null;
+
+  const allFilteredSelected = filteredMembers.length > 0 && filteredMembers.every(m => selectedIds.includes(m.id));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds(prev => prev.filter(id => !filteredMembers.some(m => m.id === id)));
+    } else {
+      const next = new Set(selectedIds);
+      filteredMembers.forEach(m => next.add(m.id));
+      setSelectedIds(Array.from(next));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
+  const runBulkAction = async (action: string, value?: string) => {
+    if (!onBulkUpdateMembers || selectedIds.length === 0) return;
+    setBulkLoading(true);
+    const ok = await onBulkUpdateMembers(selectedIds, action, value);
+    setBulkLoading(false);
+    if (ok) {
+      setSelectedIds([]);
+      setBulkCommittee("");
+    }
+  };
+
+  const openCreateModal = () => {
+    setModalMode("create");
+    setEditingMemberId(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (id: string) => {
+    setModalMode("edit");
+    setEditingMemberId(id);
+    setModalOpen(true);
+  };
+
+  const handleModalSave = async (data: Partial<Member> & { password?: string }): Promise<boolean> => {
+    if (modalMode === "create") {
+      if (!onCreateMember) return false;
+      return onCreateMember(data);
+    }
+    if (!editingMemberId) return false;
+    const res = await onUpdateMember(editingMemberId, data);
+    return res !== false;
+  };
+
+  // Safe Export functions
   const exportMembersCSV = () => {
-    const headers = ["ID", "N_Militante", "Nome_Completo", "BI_Passaporte", "Tipo_Doc", "Email", "Telemovel", "Estrutura", "Nivel_Militancia", "Provincia", "Estado", "Quota_Atraso_ZAR"];
+    const headers = [
+      "ID", "N_Militante", "Nome_Completo", "BI_Passaporte", "Tipo_Doc",
+      "Email", "Telemovel", "Estrutura", "Nivel_Militancia", "Nivel",
+      "Comite", "Provincia", "Estado", "Quota_Atraso_ZAR", "Estado_Cartao"
+    ];
     const rows = filteredMembers.map(m => [
       m.id,
       m.membershipNo,
-      `"${m.fullName.replace(/"/g, '""')}"`,
+      m.fullName,
       m.nationalId,
       m.idType || "BI",
       m.email,
       m.mobile,
       m.organizationWing || "Militante",
       m.militancyLevel || "Militante",
+      m.membershipLevel,
+      m.committee,
       m.province,
       m.status,
-      m.outstandingBalance
+      Number(m.outstandingBalance) || 0,
+      m.physicalCardStatus
     ]);
-
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `mpla_lista_militantes_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`mpla_lista_militantes_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
   };
 
   const exportMembersPDF = () => {
-    const todayStr = new Date().toLocaleDateString("pt-PT");
+    const todayStr = escapeHtml(new Date().toLocaleDateString("pt-PT"));
     const memberRows = filteredMembers.map((m, idx) => `
       <tr>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px;">${idx + 1}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: bold; font-family: monospace; color: #C8102E;">${m.membershipNo}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: bold;">${m.fullName}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-family: monospace;">${m.idType || 'BI'}: ${m.nationalId}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px;">${m.organizationWing || 'Militante'}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px;">${m.province}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: bold;">${m.status}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: bold; font-family: monospace; color: #C8102E;">${escapeHtml(m.membershipNo)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: bold;">${escapeHtml(m.fullName)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-family: monospace;">${escapeHtml(m.idType || "BI")}: ${escapeHtml(m.nationalId)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px;">${escapeHtml(m.organizationWing || "Militante")}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px;">${escapeHtml(m.committee)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px;">${escapeHtml(m.province)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: bold;">${escapeHtml(m.status)}</td>
       </tr>
     `).join("");
 
@@ -148,16 +320,15 @@ export default function AdminDashboard({
                 <th>Nome Completo</th>
                 <th>Documento</th>
                 <th>Estrutura</th>
+                <th>Comité</th>
                 <th>Província</th>
                 <th>Estado</th>
               </tr>
             </thead>
-            <tbody>
-              ${memberRows}
-            </tbody>
+            <tbody>${memberRows}</tbody>
           </table>
           <div class="footer">
-            Documento Oficial Emitido pelo Sistema Central do MPLA. Desenvolvido por NeuroGrowth Labs (neuroaidev.co.za).
+            Documento Oficial Emitido pelo Sistema Central do MPLA. Desenvolvido por Neuro AI Development (neuroaidev.co.za).
           </div>
         </body>
       </html>
@@ -169,32 +340,24 @@ export default function AdminDashboard({
     const headers = ["ID", "Data_Hora", "Utilizador", "Role", "Acao", "Detalhes"];
     const rows = auditLogs.map(l => [
       l.id,
-      `"${l.timestamp}"`,
-      `"${(l.user || '').replace(/"/g, '""')}"`,
-      l.role || '',
-      l.action || '',
-      `"${(l.details || '').replace(/"/g, '""')}"`
+      l.timestamp,
+      l.user || "",
+      l.role || "",
+      l.action || "",
+      l.details || ""
     ]);
-
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `mpla_logs_auditoria_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`mpla_logs_auditoria_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
   };
 
   const exportAuditLogsPDF = () => {
-    const todayStr = new Date().toLocaleDateString("pt-PT");
+    const todayStr = escapeHtml(new Date().toLocaleDateString("pt-PT"));
     const logRows = auditLogs.map((l, idx) => `
       <tr>
         <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px;">${idx + 1}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px; font-family: monospace;">${new Date(l.timestamp).toLocaleString()}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px; font-weight: bold;">${l.user} (${l.role})</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px; color: #C8102E; font-weight: bold;">${l.action}</td>
-        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px;">${l.details}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px; font-family: monospace;">${escapeHtml(new Date(l.timestamp).toLocaleString("pt-PT"))}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px; font-weight: bold;">${escapeHtml(l.user)} (${escapeHtml(l.role)})</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px; color: #C8102E; font-weight: bold;">${escapeHtml(l.action)}</td>
+        <td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-size: 10px;">${escapeHtml(l.details)}</td>
       </tr>
     `).join("");
 
@@ -234,34 +397,15 @@ export default function AdminDashboard({
                 <th>Detalhes</th>
               </tr>
             </thead>
-            <tbody>
-              ${logRows}
-            </tbody>
+            <tbody>${logRows}</tbody>
           </table>
           <div class="footer">
-            Relatório Criptográfico de Auditoria Gerado pelo Sistema MPLA CAPE.
+            Relatório de Auditoria Gerado pelo Sistema MPLA CAPE.
           </div>
         </body>
       </html>
     `;
     safePrintHtml(auditHtml, "Relatório Oficial de Auditoria e Segurança - MPLA");
-  };
-
-  // Geographic hierarchy structure
-  const geoHierarchy: { [prov: string]: { [muni: string]: string[] } } = {
-    "Gauteng (África do Sul)": {
-      "Johannesburgo": ["Comité de Johannesburg Central", "Núcleo de Rosebank", "Comité Local de Hillbrow"],
-      "Pretória / Tshwane": ["Comité de Pretória", "Núcleo de Hatfield"],
-      "Ekurhuleni": ["Comité de Germiston", "Núcleo de Kempton Park"]
-    },
-    "Western Cape (África do Sul)": {
-      "Cidade do Cabo": ["Comité de Cape Town Central", "Núcleo de Woodstock", "Núcleo de Bellville"],
-      "Stellenbosch": ["Comité de Stellenbosch"]
-    },
-    "Luanda (Angola - Sede)": {
-      "Luanda Central": ["Comité Provincial de Luanda", "Comité de Belas", "Comité de Talatona"],
-      "Viana": ["Comité Municipal de Viana", "Núcleo de Zango"]
-    }
   };
 
   return (
@@ -273,7 +417,7 @@ export default function AdminDashboard({
           { label: "Estado Ativo", count: activeCount, desc: "Credenciais verificadas", icon: CheckCircle, color: "text-emerald-600 bg-emerald-50" },
           { label: "Aprovações Pendentes", count: pendingCount, desc: "Fila de validação", icon: Clock, color: "text-amber-600 bg-amber-50" },
           { label: "Registos Suspensos", count: suspendedCount, desc: "Sinalizados ou arquivados", icon: ShieldAlert, color: "text-rose-600 bg-rose-50" },
-          { label: "Quotas Pendentes", count: `R${totalOutstanding}`, desc: "Saldos em atraso", icon: AlertTriangle, color: "text-[#D3122A] bg-red-50" }
+          { label: "Quotas Pendentes", count: `R${totalOutstanding.toLocaleString("pt-PT")}`, desc: "Saldos em atraso", icon: AlertTriangle, color: "text-[#D3122A] bg-red-50" }
         ].map((kpi, idx) => (
           <div key={idx} className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
             <div className="flex justify-between items-start gap-2">
@@ -321,180 +465,361 @@ export default function AdminDashboard({
       </div>
 
       {activeSubTab === "members" && (
-        /* MEMBER REGISTRY MANAGEMENT PANEL */
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6">
-          {/* Header & Export Actions */}
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-5">
+          {/* Header & Actions */}
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-100">
             <div>
               <h3 className="font-display font-extrabold text-slate-900 text-sm">Ficheiro Geral de Militantes</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Gestão centralizada de dados, atribuição de estatuto e emissão de relatórios fisicos.</p>
+              <p className="text-xs text-slate-500 mt-0.5">Controlo total sobre criação, edição de perfil, permissões, quotas, cartões e palavras-passe.</p>
             </div>
             
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onCreateMember && (
+                <button
+                  onClick={openCreateModal}
+                  className="px-3.5 py-2 bg-[#C8102E] hover:bg-[#a60c24] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Novo Militante
+                </button>
+              )}
               {onOpenScanner && (
                 <button
                   onClick={onOpenScanner}
                   className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <QrCode className="w-3.5 h-3.5 text-[#FFCC00]" />
-                  Validar Cartão QR
+                  Validar QR
                 </button>
               )}
               <button
                 onClick={exportMembersCSV}
-                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 shadow-2xs"
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200"
               >
                 <Download className="w-3.5 h-3.5 text-slate-600" />
-                Exportar CSV
+                CSV
               </button>
               <button
                 onClick={exportMembersPDF}
-                className="px-3 py-2 bg-[#C8102E] hover:bg-[#a60c24] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200"
               >
-                <Printer className="w-3.5 h-3.5 text-white" />
-                Relatório PDF
+                <Printer className="w-3.5 h-3.5 text-slate-600" />
+                PDF
               </button>
             </div>
           </div>
 
           {/* Filters Bar */}
-          <div className="flex flex-col md:flex-row gap-4 justify-between">
+          <div className="flex flex-col lg:flex-row gap-3 justify-between">
             <div className="relative flex-1 max-w-md">
-              <span className="absolute left-3.5 top-3 text-slate-400">
-                <Search className="w-4 h-4" />
-              </span>
+              <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
               <input
                 type="text"
-                placeholder="Pesquisar por nome do militante, nº de cartão ou B.I..."
+                placeholder="Pesquisar por nome, nº cartão, BI, email, telefone ou comité..."
                 value={memberSearch}
                 onChange={(e) => setMemberSearch(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-[#D3122A] outline-none"
               />
             </div>
 
-            <div className="flex flex-wrap gap-3 text-xs">
-              {/* Province Selector */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-400 font-medium">Província / Região:</span>
-                <select
-                  value={provinceFilter}
-                  onChange={(e) => setProvinceFilter(e.target.value)}
-                  className="p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none"
-                >
-                  <option value="All">Todas as Províncias</option>
-                  <option value="Gauteng">Gauteng (África do Sul)</option>
-                  <option value="Western Cape">Western Cape (África do Sul)</option>
-                  <option value="Luanda">Luanda (Angola)</option>
-                  <option value="KwaZulu-Natal">KwaZulu-Natal (África do Sul)</option>
-                </select>
-              </div>
+            <div className="flex flex-wrap gap-2.5 text-xs">
+              <select
+                value={provinceFilter}
+                onChange={(e) => setProvinceFilter(e.target.value)}
+                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl outline-none"
+              >
+                <option value="All">Todas as Províncias/Regiões</option>
+                {provinceOptions.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
 
-              {/* Status Selector */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-400 font-medium">Estado:</span>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="p-2 bg-slate-50 border border-slate-200 rounded-xl outline-none"
-                >
-                  <option value="All">Todos os Estados</option>
-                  <option value="Active">Ativo</option>
-                  <option value="Pending Verification">Verificação Pendente</option>
-                  <option value="Suspended">Suspenso</option>
-                  <option value="Inactive">Inativo</option>
-                </select>
-              </div>
+              <select
+                value={wingFilter}
+                onChange={(e) => setWingFilter(e.target.value)}
+                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl outline-none"
+              >
+                <option value="All">Todas as Estruturas</option>
+                <option value="Militante">MPLA (Militante)</option>
+                <option value="JMPLA">JMPLA</option>
+                <option value="OMA">OMA</option>
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl outline-none"
+              >
+                <option value="All">Todos os Estados</option>
+                <option value="Active">Ativo</option>
+                <option value="Pending Verification">Verificação Pendente</option>
+                <option value="Suspended">Suspenso</option>
+                <option value="Inactive">Inativo</option>
+              </select>
             </div>
           </div>
+
+          {/* Bulk Action Bar */}
+          {selectedIds.length > 0 && onBulkUpdateMembers && (
+            <div className="p-3.5 bg-slate-900 text-white rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 font-bold">
+                <CheckCircle2 className="w-4 h-4 text-[#FFCC00]" />
+                <span>{selectedIds.length} militante(s) selecionado(s)</span>
+                <button
+                  onClick={() => setSelectedIds([])}
+                  className="text-slate-400 hover:text-white ml-1 cursor-pointer"
+                  title="Limpar seleção"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  disabled={bulkLoading}
+                  onClick={() => runBulkAction("approve")}
+                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 rounded-lg font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Aprovar / Ativar
+                </button>
+                <button
+                  disabled={bulkLoading}
+                  onClick={() => runBulkAction("suspend")}
+                  className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 rounded-lg font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Suspender
+                </button>
+                <button
+                  disabled={bulkLoading}
+                  onClick={() => runBulkAction("waive_dues")}
+                  className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 rounded-lg font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Isentar Quotas
+                </button>
+                <div className="flex items-center gap-1">
+                  <select
+                    value={bulkCommittee}
+                    onChange={(e) => setBulkCommittee(e.target.value)}
+                    className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-[11px] outline-none"
+                  >
+                    <option value="">Atribuir Comité...</option>
+                    {committeeOptions.map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  {bulkCommittee && (
+                    <button
+                      disabled={bulkLoading}
+                      onClick={() => runBulkAction("assign_committee", bulkCommittee)}
+                      className="px-2 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg font-bold cursor-pointer"
+                    >
+                      OK
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <select
+                    value={bulkLevel}
+                    onChange={(e) => setBulkLevel(e.target.value)}
+                    className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-[11px] outline-none"
+                  >
+                    <option value="Standard">Standard</option>
+                    <option value="Silver">Silver</option>
+                    <option value="Gold">Gold</option>
+                    <option value="Platinum">Platinum</option>
+                    <option value="Committee">Committee</option>
+                  </select>
+                  <button
+                    disabled={bulkLoading}
+                    onClick={() => runBulkAction("set_level", bulkLevel)}
+                    className="px-2 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg font-bold cursor-pointer"
+                  >
+                    Nível
+                  </button>
+                </div>
+                <button
+                  disabled={bulkLoading}
+                  onClick={() => {
+                    setConfirmState({
+                      open: true,
+                      title: "Eliminar Militantes Selecionados",
+                      message: `Tem a certeza de que deseja eliminar permanentemente ${selectedIds.length} registo(s)? Esta ação não pode ser revertida.`,
+                      confirmLabel: "Eliminar Todos",
+                      variant: "danger",
+                      onConfirm: async () => {
+                        await runBulkAction("delete");
+                        setConfirmState(prev => ({ ...prev, open: false }));
+                      }
+                    });
+                  }}
+                  className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 rounded-lg font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Members Grid Table */}
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-50 text-slate-400 uppercase font-mono font-bold border-b border-slate-200">
-                  <th className="p-4">Informação do Militante</th>
-                  <th className="p-4">Comité / Localização</th>
-                  <th className="p-4">Nível e Estrutura</th>
-                  <th className="p-4">Estado do Cartão</th>
-                  <th className="p-4 text-center">Ações de Estado</th>
-                  <th className="p-4 text-right">Eliminar</th>
+                <tr className="bg-slate-50 text-slate-500 uppercase font-mono font-bold border-b border-slate-200 text-[10px]">
+                  <th className="p-3 w-10">
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllFiltered}
+                      className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                      title="Selecionar todos visíveis"
+                    >
+                      {allFilteredSelected ? <CheckSquare className="w-4 h-4 text-[#C8102E]" /> : <Square className="w-4 h-4" />}
+                    </button>
+                  </th>
+                  <th className="p-3">Informação do Militante</th>
+                  <th className="p-3">Comité / Localização</th>
+                  <th className="p-3">Estrutura / Nível</th>
+                  <th className="p-3">Quotas & Cartão</th>
+                  <th className="p-3">Estado</th>
+                  <th className="p-3 text-right">Controlo</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {filteredMembers.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50/50 transition">
-                    <td className="p-4 flex items-center gap-3">
-                      <img
-                        src={m.photo}
-                        alt={m.fullName}
-                        className="w-9 h-9 rounded-full object-cover border border-slate-200 shadow-xs"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div>
-                        <p className="font-semibold text-slate-800 text-xs">{m.fullName}</p>
-                        <p className="text-[10px] text-slate-400 font-mono mt-0.5">No: {m.membershipNo} • ID: {m.nationalId}</p>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <p className="font-semibold text-slate-700">{m.committee}</p>
-                      <p className="text-[10px] text-slate-400 font-mono mt-0.5">{m.province} • {m.municipality}</p>
-                    </td>
-                    <td className="p-4">
-                      <span className="font-semibold text-[#D3122A] bg-red-50 px-2 py-0.5 rounded text-[10px] font-mono border border-red-100">
-                        {m.membershipLevel}
-                      </span>
-                      <p className="text-[10px] text-slate-400 mt-1 font-mono">{m.category} Branch</p>
-                    </td>
-                    <td className="p-4">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 font-mono">
-                        <span className="w-1.5 h-1.5 bg-[#D3122A] rounded-full" />
-                        {m.physicalCardStatus}
-                      </span>
-                    </td>
-                    <td className="p-4 text-center">
-                      <div className="flex justify-center gap-1.5">
-                        {m.status === "Suspended" ? (
-                          <button
-                            onClick={() => onUpdateMember(m.id, { status: "Active" })}
-                            className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition rounded-lg font-bold text-[10px] cursor-pointer"
-                          >
-                            Reativar
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => onUpdateMember(m.id, { status: "Suspended" })}
-                            className="px-2.5 py-1 bg-amber-50 text-amber-700 hover:bg-amber-100 transition rounded-lg font-bold text-[10px] cursor-pointer"
-                          >
-                            Suspender
-                          </button>
-                        )}
-
-                        <select
-                          value={m.committee}
-                          onChange={(e) => onUpdateMember(m.id, { committee: e.target.value })}
-                          className="px-2 py-1 bg-slate-100 rounded-lg text-[10px] outline-none"
-                        >
-                          <option value="Comité de Johannesburg">Comité de Johannesburg</option>
-                          <option value="Comité de Cape Town">Comité de Cape Town</option>
-                          <option value="Comité de Pretoria">Comité de Pretoria</option>
-                          <option value="Comité de Luanda">Comité de Luanda</option>
-                        </select>
-                      </div>
-                    </td>
-                    <td className="p-4 text-right">
-                      <button
-                        onClick={() => {
-                          if (confirm(`Tem a certeza de que deseja eliminar permanentemente o registo de ${m.fullName}?`)) {
-                            onDeleteMember(m.id);
-                          }
-                        }}
-                        className="text-rose-400 hover:text-rose-600 transition p-1.5 bg-rose-50 hover:bg-rose-100 rounded-xl cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                {filteredMembers.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-12 text-center">
+                      <Users className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+                      <p className="font-semibold text-slate-700 text-sm">Nenhum militante encontrado</p>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {members.length === 0
+                          ? "A base de dados ainda não tem militantes registados. Clique em \"Novo Militante\" para adicionar."
+                          : "Ajuste os filtros ou termo de pesquisa para ver resultados."}
+                      </p>
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredMembers.map((m) => {
+                    const isSelected = selectedIds.includes(m.id);
+                    const rowCommittees = Array.from(new Set([...committeeOptions, m.committee].filter(Boolean)));
+                    return (
+                      <tr key={m.id} className={`hover:bg-slate-50/70 transition ${isSelected ? "bg-red-50/30" : ""}`}>
+                        <td className="p-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(m.id)}
+                            className="rounded border-slate-300 text-[#C8102E] focus:ring-[#C8102E] cursor-pointer"
+                          />
+                        </td>
+                        <td className="p-3">
+                          <div className="flex items-center gap-3">
+                            <MemberAvatar photo={m.photo} name={m.fullName} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="font-semibold text-slate-900 text-xs truncate">{m.fullName}</p>
+                                {m.role === "admin" && (
+                                  <span className="text-[9px] px-1.5 py-0.5 bg-slate-900 text-white rounded font-mono font-bold">ADMIN</span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-slate-500 font-mono mt-0.5">No: {m.membershipNo} • {m.idType || "BI"}: {m.nationalId || "N/D"}</p>
+                              <p className="text-[10px] text-slate-400 truncate">{m.email}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-3">
+                          <select
+                            value={m.committee || ""}
+                            onChange={(e) => onUpdateMember(m.id, { committee: e.target.value })}
+                            className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-medium text-slate-700 outline-none max-w-[200px]"
+                          >
+                            {rowCommittees.map(c => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                          <p className="text-[10px] text-slate-400 font-mono mt-1">{m.province || "N/D"} • {m.municipality || "N/D"}</p>
+                        </td>
+                        <td className="p-3">
+                          <span className="font-semibold text-[#D3122A] bg-red-50 px-2 py-0.5 rounded text-[10px] font-mono border border-red-100">
+                            {m.membershipLevel}
+                          </span>
+                          <p className="text-[10px] text-slate-500 mt-1 font-mono">{m.organizationWing || "Militante"} • {m.category}</p>
+                        </td>
+                        <td className="p-3">
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 font-mono">
+                              <span className="w-1.5 h-1.5 bg-[#D3122A] rounded-full" />
+                              {m.physicalCardStatus}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-[10px] font-mono font-bold ${(Number(m.outstandingBalance) || 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                                Saldo: R{Number(m.outstandingBalance) || 0}
+                              </span>
+                              {(Number(m.outstandingBalance) || 0) > 0 && onWaiveDues && (
+                                <button
+                                  onClick={() => onWaiveDues(m.id)}
+                                  className="text-[9px] px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded font-bold cursor-pointer"
+                                  title="Isentar quotas em atraso"
+                                >
+                                  Isentar
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-3">
+                          <select
+                            value={m.status}
+                            onChange={(e) => onUpdateMember(m.id, { status: e.target.value as Member["status"] })}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold border outline-none cursor-pointer ${
+                              m.status === "Active"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : m.status === "Suspended"
+                                ? "bg-rose-50 text-rose-700 border-rose-200"
+                                : m.status === "Pending Verification"
+                                ? "bg-amber-50 text-amber-700 border-amber-200"
+                                : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            <option value="Active">Ativo</option>
+                            <option value="Pending Verification">Pendente</option>
+                            <option value="Suspended">Suspenso</option>
+                            <option value="Inactive">Inativo</option>
+                          </select>
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => openEditModal(m.id)}
+                              className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[10px] font-bold transition inline-flex items-center gap-1 cursor-pointer"
+                              title="Editar perfil completo, quotas, cartão e palavra-passe"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Gerir
+                            </button>
+                            <button
+                              onClick={() => {
+                                setConfirmState({
+                                  open: true,
+                                  title: "Eliminar Registo de Militante",
+                                  message: `Tem a certeza de que deseja eliminar permanentemente o registo de ${m.fullName} (${m.membershipNo})?`,
+                                  confirmLabel: "Eliminar",
+                                  variant: "danger",
+                                  onConfirm: async () => {
+                                    await onDeleteMember(m.id);
+                                    setSelectedIds(prev => prev.filter(id => id !== m.id));
+                                    setConfirmState(prev => ({ ...prev, open: false }));
+                                  }
+                                });
+                              }}
+                              className="text-rose-500 hover:text-rose-700 transition p-1.5 bg-rose-50 hover:bg-rose-100 rounded-lg cursor-pointer"
+                              title="Eliminar permanentemente"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -502,45 +827,51 @@ export default function AdminDashboard({
       )}
 
       {activeSubTab === "registration" && (
-        /* REGISTRATION APPROVALS QUEUE */
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
           <div>
             <h3 className="font-display font-semibold text-slate-800 text-sm">Candidaturas Pendentes de Verificação</h3>
-            <p className="text-xs text-slate-500 mt-1">Análise os novos militantes registados, verifique os dados biográficos e autorize a emissão de cartões.</p>
+            <p className="text-xs text-slate-500 mt-1">Analise os novos militantes registados, edite os dados se necessário e autorize a emissão de cartões.</p>
           </div>
 
           <div className="space-y-4">
             {pendingRegistrations.length > 0 ? (
               pendingRegistrations.map((m) => (
-                <div key={m.id} className="p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 hover:border-slate-200 transition">
+                <div key={m.id} className="p-5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={m.photo}
-                      alt={m.fullName}
-                      className="w-12 h-12 rounded-full object-cover border border-slate-200 shadow-sm"
-                      referrerPolicy="no-referrer"
-                    />
+                    <MemberAvatar photo={m.photo} name={m.fullName} size="lg" />
                     <div>
                       <h4 className="font-display font-bold text-slate-800 text-sm">{m.fullName}</h4>
-                      <p className="text-[10px] text-slate-400 font-mono mt-0.5">E-mail: {m.email} • Tel: {m.mobile}</p>
+                      <p className="text-[10px] text-slate-500 font-mono mt-0.5">E-mail: {m.email} • Tel: {m.mobile || "N/D"}</p>
                       <div className="flex flex-wrap gap-2 mt-2">
-                        <span className="text-[9px] bg-red-50 text-[#D3122A] font-bold px-2 py-0.5 rounded-md font-mono border border-red-100">B.I.: {m.nationalId}</span>
-                        <span className="text-[9px] bg-slate-200 text-slate-600 font-bold px-2 py-0.5 rounded-md font-mono">Nascimento: {m.dob} • {m.gender}</span>
-                        <span className="text-[9px] bg-slate-200 text-slate-600 font-bold px-2 py-0.5 rounded-md font-mono">Comité: {m.committee} ({m.province})</span>
+                        <span className="text-[9px] bg-red-50 text-[#D3122A] font-bold px-2 py-0.5 rounded-md font-mono border border-red-100">
+                          {m.idType || "BI"}: {m.nationalId || "N/D"}
+                        </span>
+                        <span className="text-[9px] bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded-md font-mono">
+                          Nasc: {m.dob || "N/D"} • {m.gender}
+                        </span>
+                        <span className="text-[9px] bg-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded-md font-mono">
+                          {m.committee} ({m.province})
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex gap-2.5 w-full md:w-auto text-xs font-semibold shrink-0">
+                  <div className="flex flex-wrap gap-2 w-full md:w-auto text-xs font-semibold shrink-0">
+                    <button
+                      onClick={() => openEditModal(m.id)}
+                      className="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl transition cursor-pointer"
+                    >
+                      Rever Ficha
+                    </button>
                     <button
                       onClick={() => onUpdateMember(m.id, { status: "Active", physicalCardStatus: "Approved" })}
-                      className="flex-1 md:flex-none px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition shadow cursor-pointer"
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition shadow cursor-pointer"
                     >
                       Verificar e Aprovar
                     </button>
                     <button
                       onClick={() => onUpdateMember(m.id, { status: "Suspended" })}
-                      className="flex-1 md:flex-none px-4 py-2 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 rounded-xl transition cursor-pointer"
+                      className="px-4 py-2 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 rounded-xl transition cursor-pointer"
                     >
                       Rejeitar Pedido
                     </button>
@@ -559,90 +890,106 @@ export default function AdminDashboard({
       )}
 
       {activeSubTab === "hierarchy" && (
-        /* GEOGRAPHIC HIERARCHY EXPLORER */
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6">
           <div>
             <h3 className="font-display font-semibold text-slate-800 text-sm">Estrutura Orgânica e Geográfica</h3>
-            <p className="text-xs text-slate-500 mt-1">Navegue pelas estruturas partidárias desde as províncias/regiões até aos comités e núcleos locais.</p>
+            <p className="text-xs text-slate-500 mt-1">Hierarquia gerada em tempo real a partir dos registos ativos de militantes por província, município e comité.</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Step 1: Province Selection */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <h4 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-3 border-b border-slate-200 pb-2">Províncias / Regiões</h4>
-              <div className="space-y-1.5">
-                {Object.keys(geoHierarchy).map((prov) => (
-                  <button
-                    key={prov}
-                    onClick={() => {
-                      setSelectedProvince(prov);
-                      setSelectedMuni(Object.keys(geoHierarchy[prov])[0]);
-                    }}
-                    className={`w-full text-left p-3 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                      selectedProvince === prov
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "bg-white hover:bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    <span>{prov}</span>
-                    <ChevronRight className="w-4 h-4 opacity-70" />
-                  </button>
-                ))}
-              </div>
+          {Object.keys(geoHierarchy).length === 0 ? (
+            <div className="text-center py-14 bg-slate-50 border border-dashed border-slate-200 rounded-xl">
+              <Compass className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+              <p className="font-semibold text-slate-800 text-sm">Sem Estruturas Registadas</p>
+              <p className="text-xs text-slate-500 mt-1">A árvore geográfica é preenchida automaticamente à medida que os militantes são registados.</p>
             </div>
-
-            {/* Step 2: Municipality selection */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <h4 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-3 border-b border-slate-200 pb-2">Municípios ({selectedProvince})</h4>
-              <div className="space-y-1.5">
-                {Object.keys(geoHierarchy[selectedProvince] || {}).map((muni) => (
-                  <button
-                    key={muni}
-                    onClick={() => setSelectedMuni(muni)}
-                    className={`w-full text-left p-3 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                      selectedMuni === muni
-                        ? "bg-blue-600 text-white shadow-sm"
-                        : "bg-white hover:bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    <span>{muni}</span>
-                    <ChevronRight className="w-4 h-4 opacity-70" />
-                  </button>
-                ))}
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+                <h4 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-3 border-b border-slate-200 pb-2">Províncias / Regiões</h4>
+                <div className="space-y-1.5">
+                  {Object.keys(geoHierarchy).sort().map((prov) => {
+                    const provCount = members.filter(m => (m.province || "Não Especificada") === prov).length;
+                    return (
+                      <button
+                        key={prov}
+                        onClick={() => {
+                          setSelectedProvince(prov);
+                          setSelectedMuni(Object.keys(geoHierarchy[prov])[0] || "");
+                        }}
+                        className={`w-full text-left p-3 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
+                          activeProvince === prov
+                            ? "bg-slate-900 text-white shadow-sm"
+                            : "bg-white hover:bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        <span className="truncate">{prov}</span>
+                        <span className="flex items-center gap-1 shrink-0 font-mono text-[10px] opacity-80">
+                          {provCount}
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
 
-            {/* Step 3: Local Ward Branches */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <h4 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-3 border-b border-slate-200 pb-2">Comités e Núcleos Locais ({selectedMuni})</h4>
-              <div className="space-y-1.5">
-                {(geoHierarchy[selectedProvince]?.[selectedMuni] || []).map((branch, idx) => {
-                  const mCount = members.filter(m => m.committee === branch).length;
-                  return (
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+                <h4 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-3 border-b border-slate-200 pb-2">
+                  Municípios ({activeProvince})
+                </h4>
+                <div className="space-y-1.5">
+                  {Object.keys(geoHierarchy[activeProvince] || {}).sort().map((muni) => {
+                    const muniCount = Object.values(geoHierarchy[activeProvince]?.[muni] || {}).reduce((a, b) => a + b, 0);
+                    return (
+                      <button
+                        key={muni}
+                        onClick={() => setSelectedMuni(muni)}
+                        className={`w-full text-left p-3 rounded-xl text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
+                          activeMuni === muni
+                            ? "bg-[#C8102E] text-white shadow-sm"
+                            : "bg-white hover:bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        <span className="truncate">{muni}</span>
+                        <span className="flex items-center gap-1 shrink-0 font-mono text-[10px] opacity-80">
+                          {muniCount}
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+                <h4 className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold mb-3 border-b border-slate-200 pb-2">
+                  Comités Locais ({activeMuni})
+                </h4>
+                <div className="space-y-1.5">
+                  {Object.entries(geoHierarchy[activeProvince]?.[activeMuni] || {}).map(([branch, count]) => (
                     <div
-                      key={idx}
-                      className="p-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 flex justify-between items-center"
+                      key={branch}
+                      className="p-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 flex justify-between items-center gap-2"
                     >
-                      <span className="font-semibold">{branch}</span>
-                      <span className="px-2 py-0.5 bg-slate-100 rounded font-mono font-bold text-[9px] text-slate-500">
-                        {mCount} Militantes Ativos
+                      <span className="font-semibold truncate">{branch}</span>
+                      <span className="px-2 py-0.5 bg-slate-100 rounded font-mono font-bold text-[10px] text-slate-600 shrink-0">
+                        {count} Militante{count === 1 ? "" : "s"}
                       </span>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
       {activeSubTab === "tickets" && (
-        /* SUPPORT & TICKETS RESOLUTION DESK */
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-100">
             <div>
               <h3 className="font-display font-extrabold text-slate-900 text-sm">Gabinete Central de Apoio & Tickets</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Atendimento e resolução de pedidos, emissão de cartões e esclarecimentos de militantes em sincronização contínua.</p>
+              <p className="text-xs text-slate-500 mt-0.5">Atendimento e resolução de pedidos, emissão de cartões e esclarecimentos de militantes.</p>
             </div>
 
             <div className="flex items-center gap-2">
@@ -655,12 +1002,9 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Ticket Filters & Search */}
           <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
             <div className="relative flex-1 w-full max-w-md">
-              <span className="absolute left-3.5 top-3 text-slate-400">
-                <Search className="w-4 h-4" />
-              </span>
+              <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
               <input
                 type="text"
                 placeholder="Pesquisar por ID do ticket, nome ou descrição..."
@@ -687,15 +1031,15 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Split view: Tickets List & Active Resolution Pane */}
           {(() => {
+            const q = ticketSearch.toLowerCase();
             const filteredTickets = tickets.filter(t => {
               const matchesFilter = ticketStatusFilter === "All" || t.status === ticketStatusFilter;
-              const matchesQuery = 
-                t.id.toLowerCase().includes(ticketSearch.toLowerCase()) ||
-                t.description.toLowerCase().includes(ticketSearch.toLowerCase()) ||
-                t.type.toLowerCase().includes(ticketSearch.toLowerCase()) ||
-                (members.find(m => m.id === t.memberId)?.fullName.toLowerCase().includes(ticketSearch.toLowerCase()) ?? false);
+              const matchesQuery = !q ||
+                t.id.toLowerCase().includes(q) ||
+                t.description.toLowerCase().includes(q) ||
+                t.type.toLowerCase().includes(q) ||
+                (members.find(m => m.id === t.memberId)?.fullName.toLowerCase().includes(q) ?? false);
               return matchesFilter && matchesQuery;
             });
 
@@ -714,7 +1058,6 @@ export default function AdminDashboard({
 
             return (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Left: Tickets List */}
                 <div className="lg:col-span-5 space-y-3 max-h-[620px] overflow-y-auto pr-1">
                   {filteredTickets.map((t) => {
                     const m = members.find(mem => mem.id === t.memberId);
@@ -732,12 +1075,9 @@ export default function AdminDashboard({
                         <div className="flex items-center justify-between gap-2 mb-2">
                           <span className="font-mono font-bold text-[#D3122A]">{t.id}</span>
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            t.status === "Open"
-                              ? "bg-amber-100 text-amber-800"
-                              : t.status === "In Progress"
-                              ? "bg-blue-100 text-blue-800"
-                              : t.status === "Resolved"
-                              ? "bg-emerald-100 text-emerald-800"
+                            t.status === "Open" ? "bg-amber-100 text-amber-800"
+                              : t.status === "In Progress" ? "bg-blue-100 text-blue-800"
+                              : t.status === "Resolved" ? "bg-emerald-100 text-emerald-800"
                               : "bg-slate-100 text-slate-600"
                           }`}>
                             {t.status === "Open" ? "Aberto" : t.status === "In Progress" ? "Em Análise" : t.status === "Resolved" ? "Resolvido" : "Fechado"}
@@ -745,9 +1085,7 @@ export default function AdminDashboard({
                         </div>
 
                         <div className="flex items-center gap-2 mb-1.5">
-                          {m?.photo && (
-                            <img src={m.photo} alt={m.fullName} className="w-5 h-5 rounded-full object-cover" />
-                          )}
+                          <MemberAvatar photo={m?.photo} name={m?.fullName} size="sm" />
                           <p className="font-bold text-slate-800 truncate">{m?.fullName || "Militante"}</p>
                           <span className="text-[10px] text-slate-400 font-mono">({m?.membershipNo || t.memberId})</span>
                         </div>
@@ -756,100 +1094,73 @@ export default function AdminDashboard({
 
                         <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
                           <span>{t.type}</span>
-                          <span>{new Date(t.createdAt).toLocaleDateString()}</span>
+                          <span>{new Date(t.createdAt).toLocaleDateString("pt-PT")}</span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Right: Active Ticket Resolution Desk */}
                 {currentTicket && (
                   <div className="lg:col-span-7 bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-5">
-                    {/* Header with ticket details & status changer */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-4 border-b border-slate-200">
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-mono font-extrabold text-[#D3122A] text-sm">{currentTicket.id}</span>
-                          <span className="px-2 py-0.5 bg-slate-200 text-slate-700 text-[10px] font-bold rounded">
-                            {currentTicket.type}
-                          </span>
+                          <span className="px-2 py-0.5 bg-slate-200 text-slate-700 text-[10px] font-bold rounded">{currentTicket.type}</span>
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-0.5">Criado a {new Date(currentTicket.createdAt).toLocaleString()}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">Criado a {new Date(currentTicket.createdAt).toLocaleString("pt-PT")}</p>
                       </div>
 
-                      {/* Status quick toggle */}
                       {onUpdateTicketStatus && (
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            onClick={() => onUpdateTicketStatus(currentTicket.id, "In Progress")}
-                            className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer ${
-                              currentTicket.status === "In Progress"
-                                ? "bg-blue-600 text-white"
-                                : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
-                            }`}
-                          >
-                            Em Análise
-                          </button>
-                          <button
-                            onClick={() => onUpdateTicketStatus(currentTicket.id, "Resolved")}
-                            className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer ${
-                              currentTicket.status === "Resolved"
-                                ? "bg-emerald-600 text-white"
-                                : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
-                            }`}
-                          >
-                            Resolvido
-                          </button>
-                          <button
-                            onClick={() => onUpdateTicketStatus(currentTicket.id, "Closed")}
-                            className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer ${
-                              currentTicket.status === "Closed"
-                                ? "bg-slate-800 text-white"
-                                : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
-                            }`}
-                          >
-                            Fechar
-                          </button>
+                          {(["In Progress", "Resolved", "Closed"] as const).map(st => (
+                            <button
+                              key={st}
+                              onClick={() => onUpdateTicketStatus(currentTicket.id, st)}
+                              className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer ${
+                                currentTicket.status === st
+                                  ? st === "Resolved" ? "bg-emerald-600 text-white" : st === "In Progress" ? "bg-blue-600 text-white" : "bg-slate-800 text-white"
+                                  : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              {st === "In Progress" ? "Em Análise" : st === "Resolved" ? "Resolvido" : "Fechar"}
+                            </button>
+                          ))}
                         </div>
                       )}
                     </div>
 
-                    {/* Member Information Strip */}
                     {currentMember && (
                       <div className="p-3.5 bg-white border border-slate-200 rounded-xl flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                          <img src={currentMember.photo} alt={currentMember.fullName} className="w-10 h-10 rounded-full object-cover border border-slate-200" />
+                          <MemberAvatar photo={currentMember.photo} name={currentMember.fullName} />
                           <div>
                             <p className="text-xs font-bold text-slate-800">{currentMember.fullName}</p>
-                            <p className="text-[10px] text-slate-500 font-mono">
-                              {currentMember.membershipNo} • {currentMember.province}
-                            </p>
+                            <p className="text-[10px] text-slate-500 font-mono">{currentMember.membershipNo} • {currentMember.province}</p>
                           </div>
                         </div>
-
-                        <div className="text-right text-[11px] space-y-0.5">
-                          <p className="font-bold text-slate-700">{currentMember.mobile}</p>
-                          <p className="text-[10px] text-slate-500">{currentMember.email}</p>
-                        </div>
+                        <button
+                          onClick={() => openEditModal(currentMember.id)}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold cursor-pointer"
+                        >
+                          Abrir Ficha
+                        </button>
                       </div>
                     )}
 
-                    {/* Initial Description */}
                     <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-1">
                       <p className="text-[10px] uppercase font-mono font-bold text-slate-400">Descrição do Pedido:</p>
                       <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">{currentTicket.description}</p>
                     </div>
 
-                    {/* Replies Thread */}
                     <div className="space-y-3">
                       <p className="text-[10px] uppercase font-mono font-bold text-slate-400">Histórico de Mensagens & Respostas:</p>
-                      
                       <div className="space-y-2.5 max-h-[220px] overflow-y-auto pr-1">
                         {currentTicket.replies && currentTicket.replies.length > 0 ? (
                           currentTicket.replies.map((r, i) => (
-                            <div 
-                              key={i} 
+                            <div
+                              key={i}
                               className={`p-3 rounded-xl text-xs space-y-1 ${
                                 r.sender === "officer"
                                   ? "bg-red-50/70 border border-red-100 text-slate-800 ml-4"
@@ -858,10 +1169,10 @@ export default function AdminDashboard({
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span className={`text-[10px] font-bold ${r.sender === "officer" ? "text-[#C8102E]" : "text-slate-700"}`}>
-                                  {r.sender === "officer" ? "🛡️ Oficial Central HQ" : r.senderName}
+                                  {r.sender === "officer" ? "Oficial Central HQ" : r.senderName}
                                 </span>
                                 <span className="text-[9px] text-slate-400 font-mono">
-                                  {new Date(r.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  {new Date(r.timestamp).toLocaleTimeString("pt-PT")}
                                 </span>
                               </div>
                               <p className="text-slate-700 text-[11px] leading-relaxed">{r.text}</p>
@@ -873,7 +1184,6 @@ export default function AdminDashboard({
                       </div>
                     </div>
 
-                    {/* Reply Input Box */}
                     {onReplyTicket && (
                       <div className="space-y-2 pt-2 border-t border-slate-200">
                         <textarea
@@ -908,80 +1218,66 @@ export default function AdminDashboard({
       )}
 
       {activeSubTab === "notifications" && (
-        /* REAL-TIME REGISTRATION NOTIFICATIONS PANEL */
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-6">
           <div className="flex justify-between items-center flex-wrap gap-4">
             <div>
               <h3 className="font-display font-semibold text-slate-800 text-sm">Notificações e Registos de Eventos</h3>
               <p className="text-xs text-slate-500 mt-1">Acompanhe as inscrições, confirmações e cancelamentos de militantes em tempo real.</p>
             </div>
-            {notifications.length > 0 && (
-              <span className="px-3 py-1 bg-amber-50 text-amber-700 text-xs font-bold rounded-lg border border-amber-100 font-mono">
-                {unreadNotifCount} Por Ler
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {notifications.length > 0 && (
+                <span className="px-3 py-1 bg-amber-50 text-amber-700 text-xs font-bold rounded-lg border border-amber-100 font-mono">
+                  {unreadNotifCount} Por Ler
+                </span>
+              )}
+              {notifications.length > 0 && onClearAllNotifications && (
+                <button
+                  onClick={() => {
+                    setConfirmState({
+                      open: true,
+                      title: "Limpar Notificações",
+                      message: "Deseja remover todas as notificações atuais do painel administrativo?",
+                      confirmLabel: "Limpar Todas",
+                      variant: "warning",
+                      onConfirm: async () => {
+                        await onClearAllNotifications();
+                        setConfirmState(prev => ({ ...prev, open: false }));
+                      }
+                    });
+                  }}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition cursor-pointer"
+                >
+                  Limpar Todas
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-4">
             {notifications.length > 0 ? (
               notifications.map((notif) => (
-                <div 
-                  key={notif.id} 
+                <div
+                  key={notif.id}
                   className={`p-5 rounded-2xl border transition-all ${
-                    notif.read 
-                      ? "border-slate-150 bg-slate-50/30" 
-                      : "border-red-100 bg-red-50/10 shadow-xs"
+                    notif.read ? "border-slate-200 bg-slate-50/40" : "border-red-100 bg-red-50/15 shadow-xs"
                   }`}
                 >
                   <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
-                      <div className={`p-2.5 rounded-xl shrink-0 ${
-                        notif.type === "event_registration"
-                          ? "bg-emerald-50 text-emerald-600"
-                          : notif.type === "event_cancellation"
-                          ? "bg-amber-50 text-amber-600"
-                          : notif.type === "support_ticket"
-                          ? "bg-rose-50 text-rose-600"
-                          : notif.type === "support_reply"
-                          ? "bg-purple-50 text-purple-600"
-                          : notif.type === "member_payment"
-                          ? "bg-emerald-50 text-emerald-600"
-                          : "bg-blue-50 text-blue-600"
-                      }`}>
-                        <Bell className="w-5 h-5 animate-pulse" />
+                      <div className="p-2.5 rounded-xl shrink-0 bg-red-50 text-[#C8102E]">
+                        <Bell className="w-5 h-5" />
                       </div>
-                      
                       <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`text-[9px] uppercase font-mono font-bold px-2 py-0.5 rounded ${
-                            notif.type === "event_registration"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : notif.type === "event_cancellation"
-                              ? "bg-amber-100 text-amber-800"
-                              : notif.type === "support_ticket"
-                              ? "bg-rose-100 text-rose-800"
-                              : notif.type === "support_reply"
-                              ? "bg-purple-100 text-purple-800"
-                              : notif.type === "member_payment"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-blue-100 text-blue-800"
-                          }`}>
-                            {notif.type === "event_registration" ? "Inscrição" : 
-                             notif.type === "event_cancellation" ? "Cancelamento" : 
-                             notif.type === "support_ticket" ? "Ticket de Apoio" :
-                             notif.type === "support_reply" ? "Resposta ao Ticket" :
-                             notif.type === "member_payment" ? "Pagamento Quotas" : "Sistema"}
-                          </span>
-                          {!notif.read && (
-                            <span className="w-2 h-2 bg-red-600 rounded-full animate-ping" />
-                          )}
-                        </div>
-                        <p className="font-display font-bold text-slate-800 text-xs leading-relaxed">
-                          {notif.message}
-                        </p>
-                        <p className="text-[10px] text-slate-400 font-mono">
-                          {new Date(notif.timestamp).toLocaleString()}
-                        </p>
+                        <span className="text-[9px] uppercase font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                          {notif.type === "event_registration" ? "Inscrição"
+                            : notif.type === "event_cancellation" ? "Cancelamento"
+                            : notif.type === "support_ticket" ? "Ticket de Apoio"
+                            : notif.type === "support_reply" ? "Resposta ao Ticket"
+                            : notif.type === "member_payment" ? "Pagamento Quotas"
+                            : "Sistema"}
+                        </span>
+                        <p className="font-display font-bold text-slate-800 text-xs leading-relaxed">{notif.message}</p>
+                        <p className="text-[10px] text-slate-400 font-mono">{new Date(notif.timestamp).toLocaleString("pt-PT")}</p>
                       </div>
                     </div>
 
@@ -995,32 +1291,13 @@ export default function AdminDashboard({
                       </button>
                     )}
                   </div>
-
-                  {notif.meta && (
-                    <div className="mt-4 p-4 bg-slate-50 border border-slate-150 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-4 text-[11px]">
-                      <div>
-                        <span className="text-slate-400 font-mono block text-[9px] uppercase font-bold">Militante</span>
-                        <span className="font-bold text-slate-800">{notif.meta.memberName || notif.meta.senderName || "N/A"}</span>
-                        {notif.meta.membershipNo && (
-                          <span className="text-slate-500 font-mono block text-[10px]">{notif.meta.membershipNo}</span>
-                        )}
-                      </div>
-                      <div>
-                        <span className="text-slate-400 font-mono block text-[9px] uppercase font-bold">Referência / Detalhe</span>
-                        <span className="font-bold text-slate-800">{notif.meta.eventTitle || notif.meta.ticketId || (notif.meta.amount ? `R${notif.meta.amount} - ${notif.meta.purpose}` : "N/A")}</span>
-                        {notif.meta.eventDate && (
-                          <span className="text-slate-500 block text-[10px]">Data: {notif.meta.eventDate}</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               ))
             ) : (
               <div className="text-center py-16 bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
                 <Bell className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                 <p className="font-semibold text-slate-800 text-sm">Sem Novas Notificações</p>
-                <p className="text-xs text-slate-500">Não há registos de eventos ou actividades recentes por ler.</p>
+                <p className="text-xs text-slate-500">Não há registos de eventos ou atividades recentes por ler.</p>
               </div>
             )}
           </div>
@@ -1028,25 +1305,23 @@ export default function AdminDashboard({
       )}
 
       {activeSubTab === "audit" && (
-        /* IMMUTABLE AUDIT CENTER LOGS */
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-3 border-b border-slate-100">
             <div>
               <h3 className="font-display font-extrabold text-slate-900 text-sm">Registos de Auditoria e Segurança</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Livro de registo imutável com todas as atualizações administrativas, emissões de cartões e modificações de sistema.</p>
+              <p className="text-xs text-slate-500 mt-0.5">Livro de registo com todas as atualizações administrativas, emissões de cartões e alterações de sistema.</p>
             </div>
-
             <div className="flex items-center gap-2">
               <button
                 onClick={exportAuditLogsCSV}
-                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 shadow-2xs"
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200"
               >
                 <Download className="w-3.5 h-3.5 text-slate-600" />
                 Exportar Logs CSV
               </button>
               <button
                 onClick={exportAuditLogsPDF}
-                className="px-3 py-2 bg-[#C8102E] hover:bg-[#a60c24] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                className="px-3 py-2 bg-[#C8102E] hover:bg-[#a60c24] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5 text-white" />
                 Relatório PDF
@@ -1055,27 +1330,55 @@ export default function AdminDashboard({
           </div>
 
           <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
-            {auditLogs.map((log) => (
-              <div key={log.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/40 text-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-800">{log.action}</span>
-                    <span className="px-2 py-0.5 bg-blue-50 text-blue-700 text-[9px] font-mono rounded">
-                      {log.role}
-                    </span>
-                  </div>
-                  <p className="text-slate-600">{log.details}</p>
-                </div>
-
-                <div className="text-right shrink-0 text-[10px] text-slate-400 font-mono space-y-0.5">
-                  <p>{new Date(log.timestamp).toLocaleString()}</p>
-                  <p>User: {log.user} • IP: {log.ip}</p>
-                </div>
+            {auditLogs.length === 0 ? (
+              <div className="text-center py-12 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-xs text-slate-500">
+                Sem registos de auditoria disponíveis.
               </div>
-            ))}
+            ) : (
+              auditLogs.map((log) => (
+                <div key={log.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/40 text-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-800">{log.action}</span>
+                      <span className="px-2 py-0.5 bg-blue-50 text-blue-700 text-[9px] font-mono rounded">{log.role}</span>
+                    </div>
+                    <p className="text-slate-600">{log.details}</p>
+                  </div>
+                  <div className="text-right shrink-0 text-[10px] text-slate-400 font-mono space-y-0.5">
+                    <p>{new Date(log.timestamp).toLocaleString("pt-PT")}</p>
+                    <p>Utilizador: {log.user} • IP: {log.ip}</p>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
+
+      {/* Full Super Admin Member Create / Edit Modal */}
+      <AdminMemberModal
+        open={modalOpen}
+        mode={modalMode}
+        member={editingMember}
+        courses={courses}
+        events={events}
+        existingCommittees={committeeOptions}
+        onClose={() => setModalOpen(false)}
+        onSave={handleModalSave}
+        onWaiveDues={onWaiveDues}
+        onResetPassword={onResetMemberPassword}
+      />
+
+      {/* Reusable In-App Confirmation Modal */}
+      <ConfirmModal
+        open={confirmState.open}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        variant={confirmState.variant}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState(prev => ({ ...prev, open: false }))}
+      />
     </div>
   );
 }

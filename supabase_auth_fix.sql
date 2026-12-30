@@ -78,10 +78,10 @@ BEGIN
     v_phone := COALESCE(NEW.raw_user_meta_data->>'mobile', '+27 82 000 0000');
 
     -- Grant super_admin if official email
-    IF LOWER(TRIM(NEW.email)) = 'comitemplacapetown@gmail.com' THEN
+    IF LOWER(TRIM(NEW.email)) = 'secretariado@mplaafricadosul.co.za' THEN
         v_role := 'admin';
         v_app_role := 'super_admin';
-        v_full_name := 'Comité de MPLA Cape Town Super Admin';
+        v_full_name := 'Secretariado MPLA África do Sul — Super Admin';
     END IF;
 
     -- Precompute HMAC signature with error fallback

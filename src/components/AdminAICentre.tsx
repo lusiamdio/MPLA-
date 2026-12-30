@@ -5,12 +5,25 @@ import {
   Search, ShieldAlert, CheckCircle, FileText, Heart, Send, Mic 
 } from "lucide-react";
 import AudioTranscriber from "./AudioTranscriber";
+import ConfirmModal from "./ConfirmModal";
 import { safeFetchJson } from "../utils/safeFetch";
+import { Member } from "../types";
 
-export default function AdminAICentre() {
+interface AdminAICentreProps {
+  members?: Member[];
+  onDeleteMember?: (id: string) => Promise<void> | void;
+}
+
+export default function AdminAICentre({ members = [], onDeleteMember }: AdminAICentreProps) {
   const [activeTool, setActiveTool] = useState<"assistant" | "duplicates" | "anomalies" | "sentiment" | "forecast" | "transcribe">("assistant");
   const [loading, setLoading] = useState(false);
   const [showVoiceInput, setShowVoiceInput] = useState(false);
+  const [transcribedText, setTranscribedText] = useState("");
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    index: number;
+    dup: any;
+    matchedMember: Member;
+  } | null>(null);
 
   // NLP Chat states
   const [chatPrompt, setChatPrompt] = useState("");
@@ -24,6 +37,43 @@ export default function AdminAICentre() {
   const [sentiment, setSentiment] = useState<any[] | null>(null);
   const [forecast, setForecast] = useState<any | null>(null);
   const [execSummary, setExecSummary] = useState<string>("");
+
+  const findDuplicateMember = (profile: any): Member | undefined => {
+    if (!profile) return undefined;
+    const pId = String(profile.id || "").trim();
+    const pMembership = String(profile.membershipNo || "").trim().toLowerCase();
+    const pDoc = String(profile.ID || profile.nationalId || "").trim().toLowerCase();
+    const pEmail = String(profile.email || "").trim().toLowerCase();
+    return members.find(m =>
+      (pId && m.id === pId) ||
+      (pMembership && m.membershipNo?.toLowerCase() === pMembership) ||
+      (pDoc && m.nationalId?.toLowerCase() === pDoc) ||
+      (pEmail && m.email?.toLowerCase() === pEmail)
+    );
+  };
+
+  const handleRequestResolveDuplicate = (dup: any, index: number) => {
+    const matched = findDuplicateMember(dup?.memberB);
+    if (!matched || !onDeleteMember) {
+      showToast("Não foi possível localizar o registo duplicado correspondente na base de dados para remoção automática.", "warning");
+      return;
+    }
+    setPendingDuplicate({ index, dup, matchedMember: matched });
+  };
+
+  const handleConfirmResolveDuplicate = async () => {
+    if (!pendingDuplicate || !onDeleteMember) return;
+    const { index, dup, matchedMember } = pendingDuplicate;
+    try {
+      await onDeleteMember(matchedMember.id);
+      setDuplicates(prev => prev ? prev.filter((_, idx) => idx !== index) : null);
+      showToast(`Registo duplicado (${dup.memberB.name}) removido. Perfil ${dup.memberA.name} mantido.`, "success");
+    } catch {
+      showToast("Erro ao remover o registo duplicado.", "error");
+    } finally {
+      setPendingDuplicate(null);
+    }
+  };
 
   const fetchExecSummary = async () => {
     setLoading(true);
@@ -263,7 +313,7 @@ export default function AdminAICentre() {
                     ? "bg-red-50 text-[#C8102E] border-red-200"
                     : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
                 }`}
-                title="Ditar com microfone (gemini-3.5-transcribe)"
+                title="Ditar com microfone"
               >
                 <Mic className="w-4 h-4" />
               </button>
@@ -282,11 +332,30 @@ export default function AdminAICentre() {
           <div className="space-y-4">
             <AudioTranscriber
               title="Centro de Transcrição de Áudio HQ"
-              description="Transcreva notas vocais de reuniões, discursos de militantes ou gravações enviadas pelas províncias com o modelo de alta precisão gemini-3.5-transcribe."
+              description="Transcreva notas vocais de reuniões, discursos de militantes ou gravações enviadas pelas províncias."
               onTranscribeComplete={(text) => {
+                setTranscribedText(text);
                 showToast("Transcrição concluída e pronta a utilizar!", "success");
               }}
             />
+            {transcribedText && (
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono font-bold uppercase text-slate-500">Última Transcrição</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(transcribedText);
+                      showToast("Texto transcrito copiado!", "success");
+                    }}
+                    className="text-xs font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                  >
+                    Copiar Texto
+                  </button>
+                </div>
+                <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">{transcribedText}</p>
+              </div>
+            )}
           </div>
         )}
 
@@ -317,13 +386,11 @@ export default function AdminAICentre() {
                           <span>Possível Duplicação Detetada (Confiança: {Math.round(dup.confidence * 100)}%)</span>
                         </div>
                         <button
-                          onClick={() => {
-                            showToast(`Fusão de perfis concluída entre ${dup.memberA.name} e ${dup.memberB.name}. Ficheiros duplicados unificados!`, "success");
-                            setDuplicates(prev => prev ? prev.filter((_, idx) => idx !== i) : null);
-                          }}
+                          type="button"
+                          onClick={() => handleRequestResolveDuplicate(dup, i)}
                           className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold transition cursor-pointer"
                         >
-                          Resolver e Unificar Perfis
+                          Remover Duplicado (Perfil B)
                         </button>
                       </div>
 
@@ -433,32 +500,40 @@ export default function AdminAICentre() {
             </div>
 
             {sentiment ? (
-              <div className="space-y-3">
-                {sentiment.map((item, i) => (
-                  <div key={i} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 text-xs flex justify-between items-center gap-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-400">{item.ticketId}</span>
-                        <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
-                          item.sentiment === "Mildly Annoyed" || item.sentiment === "Critical" || item.sentiment === "Frustrated"
-                            ? "bg-rose-50 text-rose-600 animate-pulse"
-                            : "bg-slate-100 text-slate-600"
-                        }`}>
-                          {item.sentiment}
-                        </span>
+              sentiment.length > 0 ? (
+                <div className="space-y-3">
+                  {sentiment.map((item, i) => (
+                    <div key={i} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 text-xs flex justify-between items-center gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-slate-400">{item.ticketId}</span>
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
+                            item.sentiment === "Mildly Annoyed" || item.sentiment === "Critical" || item.sentiment === "Frustrated"
+                              ? "bg-rose-50 text-rose-600 animate-pulse"
+                              : "bg-slate-100 text-slate-600"
+                          }`}>
+                            {item.sentiment}
+                          </span>
+                        </div>
+                        <p className="text-slate-600 leading-relaxed font-medium"><strong>Principal Reclamação:</strong> {item.alert}</p>
                       </div>
-                      <p className="text-slate-600 leading-relaxed font-medium"><strong>Principal Reclamação:</strong> {item.alert}</p>
-                    </div>
 
-                    <div className="text-right shrink-0">
-                      <p className="text-[10px] text-slate-400 font-mono">Índice de Urgência</p>
-                      <p className={`text-sm font-extrabold font-mono ${item.rating < 50 ? "text-rose-500" : "text-slate-700"}`}>
-                        {item.rating} / 100
-                      </p>
+                      <div className="text-right shrink-0">
+                        <p className="text-[10px] text-slate-400 font-mono">Índice de Urgência</p>
+                        <p className={`text-sm font-extrabold font-mono ${item.rating < 50 ? "text-rose-500" : "text-slate-700"}`}>
+                          {item.rating} / 100
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-12 bg-slate-50 border border-dashed border-slate-200 rounded-xl">
+                  <CheckCircle className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
+                  <p className="font-semibold text-slate-800 text-xs">Sem solicitações críticas para análise</p>
+                  <p className="text-[11px] text-slate-500">Nenhuma reclamação ou ticket foi devolvido na última análise.</p>
+                </div>
+              )
             ) : (
               <div className="text-center py-12 text-slate-400">
                 <Heart className="w-10 h-10 text-slate-200 mx-auto mb-2" />
@@ -513,6 +588,20 @@ export default function AdminAICentre() {
           </div>
         )}
       </div>
+
+      <ConfirmModal
+        open={pendingDuplicate !== null}
+        title="Remover Registo Duplicado"
+        message={
+          pendingDuplicate
+            ? `Esta ação irá remover permanentemente o registo "${pendingDuplicate.matchedMember.fullName}" (${pendingDuplicate.matchedMember.membershipNo}) mantendo o Perfil A (${pendingDuplicate.dup.memberA.name}). Deseja continuar?`
+            : ""
+        }
+        confirmLabel="Remover Duplicado"
+        variant="danger"
+        onConfirm={handleConfirmResolveDuplicate}
+        onCancel={() => setPendingDuplicate(null)}
+      />
     </div>
   );
 }

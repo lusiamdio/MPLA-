@@ -4,6 +4,7 @@ import QuarterlyFinancialReport from "./QuarterlyFinancialReport";
 import VodaPayMerchantPortal from "./VodaPayMerchantPortal";
 import { showToast } from "../lib/notifications";
 import { apiFetch, safeFetchJson, safeFetchJsonQuiet } from "../utils/safeFetch";
+import ConfirmModal from "./ConfirmModal";
 import { 
   Building2, CreditCard, DollarSign, Repeat, ArrowLeftRight, 
   Search, Filter, CheckCircle2, AlertCircle, RefreshCw, Download, 
@@ -64,6 +65,9 @@ export default function AdminPaymentManagement() {
   // VodaPay Gateway test state
   const [vodapayTestResult, setVodapayTestResult] = useState<{ success: boolean; message: string; config?: any } | null>(null);
   const [testingVodapayGateway, setTestingVodapayGateway] = useState(false);
+
+  // Cancel recurring confirmation modal
+  const [pendingCancelSubId, setPendingCancelSubId] = useState<string | null>(null);
 
   const fetchAllData = async () => {
     setLoading(true);
@@ -243,13 +247,21 @@ export default function AdminPaymentManagement() {
   };
 
   // Cancel Recurring schedule
-  const handleCancelRecurring = async (subId: string) => {
-    if (!confirm("Tem a certeza de que deseja cancelar este mandato de débito automático Absa?")) return;
+  const handleCancelRecurring = (subId: string) => {
+    setPendingCancelSubId(subId);
+  };
+
+  const confirmCancelRecurring = async () => {
+    if (!pendingCancelSubId) return;
     try {
-      await apiFetch(`/api/absa/recurring-schedules/${subId}/cancel`, { method: "POST" });
+      await apiFetch(`/api/absa/recurring-schedules/${pendingCancelSubId}/cancel`, { method: "POST" });
+      showToast("Mandato de débito automático cancelado.", "success");
       fetchAllData();
     } catch (err) {
       console.error("Cancel error:", err);
+      showToast("Erro ao cancelar mandato.", "error");
+    } finally {
+      setPendingCancelSubId(null);
     }
   };
 
@@ -343,8 +355,14 @@ export default function AdminPaymentManagement() {
               <h2 className="text-xl font-display font-black tracking-tight">
                 Gestão Financeira & Absa Open Banking
               </h2>
-              <span className="bg-green-500/20 text-green-400 border border-green-500/30 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
-                Playpen v1.3.0 Live
+              <span className={`border text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                tokenInfo?.source === "live_gateway"
+                  ? "bg-green-500/20 text-green-400 border-green-500/30"
+                  : tokenInfo
+                  ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                  : "bg-slate-700 text-slate-300 border-slate-600"
+              }`}>
+                {tokenInfo?.source === "live_gateway" ? "Absa Live" : tokenInfo ? "Absa Sandbox" : "A verificar ligação"}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
@@ -373,73 +391,87 @@ export default function AdminPaymentManagement() {
       </div>
 
       {/* KPI METRIC CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* Metric 1 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
-            <span>Volume Total Processado</span>
-            <div className="w-8 h-8 rounded-xl bg-red-50 text-[#DC0032] flex items-center justify-center">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black font-display text-slate-900">
-            R {overview?.totalVolumeZAR?.toLocaleString() || "1,460"}.00
-          </div>
-          <div className="text-[11px] text-slate-500 font-semibold">
-            ≈ {overview?.totalVolumeAOA?.toLocaleString() || "82,417"} AOA (Kwanzas)
-          </div>
-        </div>
+      {(() => {
+        const computedVolumeZAR = overview?.totalVolumeZAR ?? transactions.filter(t => t.status === "Successful").reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        const computedVolumeAOA = overview?.totalVolumeAOA ?? Math.round(computedVolumeZAR * (fxRates.find(r => r.currencyPair === "ZARAOA")?.midRate || 0));
+        const activeSubsCount = overview?.activeSubscriptionsCount ?? recurringSchedules.filter(s => s.status === "Active").length;
+        const computedMrrZAR = overview?.monthlyRecurringRevenueZAR ?? recurringSchedules.filter(s => s.status === "Active").reduce((s, sub) => s + (Number(sub.amount) || 0), 0);
+        const consolidatedBalanceZAR = aisAccounts.reduce((s, acc) => s + (Number(acc.Balance) || 0), 0);
+        const sureCheckRate = overview?.sureCheckSuccessRate != null
+          ? Number(overview.sureCheckSuccessRate)
+          : transactions.length > 0
+          ? Math.round((transactions.filter(t => t.status === "Successful").length / transactions.length) * 1000) / 10
+          : 0;
 
-        {/* Metric 2 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
-            <span>Receita Mensal Recorrente (MRR)</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-              <Repeat className="w-4 h-4" />
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Metric 1 */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+              <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
+                <span>Volume Total Processado</span>
+                <div className="w-8 h-8 rounded-xl bg-red-50 text-[#DC0032] flex items-center justify-center">
+                  <DollarSign className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="text-2xl font-black font-display text-slate-900">
+                R {computedVolumeZAR.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+              <div className="text-[11px] text-slate-500 font-semibold">
+                {computedVolumeAOA > 0 ? `≈ ${computedVolumeAOA.toLocaleString("pt-PT")} AOA (Kwanzas)` : `${transactions.length} transação(ões) registada(s)`}
+              </div>
             </div>
-          </div>
-          <div className="text-2xl font-black font-display text-slate-900">
-            R {overview?.monthlyRecurringRevenueZAR?.toLocaleString() || "162"}.00
-          </div>
-          <div className="text-[11px] text-amber-600 font-bold flex items-center gap-1">
-            <TrendingUp className="w-3 h-3" />
-            {overview?.activeSubscriptionsCount || recurringSchedules.filter(s => s.status === "Active").length} Mandatos DebiCheck Activos
-          </div>
-        </div>
 
-        {/* Metric 3 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
-            <span>Saldo Consolidado Absa</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
+            {/* Metric 2 */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+              <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
+                <span>Receita Mensal Recorrente (MRR)</span>
+                <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                  <Repeat className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="text-2xl font-black font-display text-slate-900">
+                R {computedMrrZAR.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+              <div className="text-[11px] text-amber-600 font-bold flex items-center gap-1">
+                <TrendingUp className="w-3 h-3" />
+                {activeSubsCount} Mandato(s) DebiCheck Activo(s)
+              </div>
             </div>
-          </div>
-          <div className="text-2xl font-black font-display text-slate-900">
-            R 739,950.00
-          </div>
-          <div className="text-[11px] text-slate-500">
-            3 Contas Partidárias Vinculadas
-          </div>
-        </div>
 
-        {/* Metric 4 */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
-            <span>Taxa de Sucesso SureCheck</span>
-            <div className="w-8 h-8 rounded-xl bg-green-50 text-green-600 flex items-center justify-center">
-              <ShieldCheck className="w-4 h-4" />
+            {/* Metric 3 */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+              <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
+                <span>Saldo Consolidado Absa</span>
+                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Wallet className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="text-2xl font-black font-display text-slate-900">
+                R {consolidatedBalanceZAR.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {aisAccounts.length} Conta(s) Partidária(s) Vinculada(s)
+              </div>
+            </div>
+
+            {/* Metric 4 */}
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+              <div className="flex items-center justify-between text-slate-500 text-xs font-bold uppercase tracking-wider">
+                <span>Taxa de Sucesso</span>
+                <div className="w-8 h-8 rounded-xl bg-green-50 text-green-600 flex items-center justify-center">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="text-2xl font-black font-display text-green-600">
+                {transactions.length > 0 || overview?.sureCheckSuccessRate != null ? `${sureCheckRate}%` : "—"}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {transactions.length > 0 ? "Calculado a partir das transações reais" : "Sem transações processadas"}
+              </div>
             </div>
           </div>
-          <div className="text-2xl font-black font-display text-green-600">
-            99.4%
-          </div>
-          <div className="text-[11px] text-slate-500">
-            Autenticação Bancária em Tempo Real
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* TABS NAVIGATION */}
       <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap gap-1">
@@ -647,7 +679,13 @@ export default function AdminPaymentManagement() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {recurringSchedules.map(sub => (
+                {recurringSchedules.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                      Nenhum mandato de débito automático registado.
+                    </td>
+                  </tr>
+                ) : recurringSchedules.map(sub => (
                   <tr key={sub.id} className="hover:bg-slate-50/80 transition">
                     <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{sub.memberName}</div>
@@ -775,7 +813,7 @@ export default function AdminPaymentManagement() {
                 </span>
               </div>
               <div className="text-2xl font-display font-extrabold text-emerald-600">
-                {auditReport?.reconciliationRate || 100}%
+                {auditReport ? `${auditReport.reconciliationRate ?? 0}%` : "0%"}
               </div>
               <div className="text-[11px] text-slate-500">
                 {auditReport?.reconciledCount || 0} de {auditReport?.totalDbRecords || 0} pagamentos verificados
@@ -842,16 +880,20 @@ export default function AdminPaymentManagement() {
               </div>
 
               <div className="text-xs font-mono text-slate-400">
-                Última auditoria: {auditReport?.lastAuditAt ? new Date(auditReport.lastAuditAt).toLocaleTimeString() : "Agora"}
+                Última auditoria: {auditReport?.lastAuditAt ? new Date(auditReport.lastAuditAt).toLocaleTimeString("pt-PT") : "Nenhuma auditoria executada"}
               </div>
             </div>
 
             {(!auditReport || auditReport.discrepancies.length === 0) ? (
               <div className="p-12 text-center rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
                 <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
-                <div className="text-sm font-bold text-slate-800">Conformidade 100% Assegurada</div>
+                <div className="text-sm font-bold text-slate-800">
+                  {auditReport ? "Sem Discrepâncias Detetadas" : "Nenhuma Auditoria Executada"}
+                </div>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Não foram encontradas divergências entre os registos locais e os extratos confirmados pela API Absa Open Banking.
+                  {auditReport
+                    ? "Não foram encontradas divergências entre os registos locais e os extratos confirmados."
+                    : "Clique em \"Executar Auditoria em Tempo Real\" para cruzar os pagamentos com os extratos bancários."}
                 </p>
               </div>
             ) : (
@@ -986,28 +1028,34 @@ export default function AdminPaymentManagement() {
       {activeTab === "ais" && (
         <div className="space-y-6">
           {/* Linked Bank Accounts */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {aisAccounts.map(acc => (
-              <div key={acc.AccountId} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    {acc.AccountSubType}
-                  </span>
-                  <span className="bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    {acc.Status}
-                  </span>
+          {aisAccounts.length === 0 ? (
+            <div className="bg-white p-10 text-center rounded-2xl border border-dashed border-slate-200 text-slate-400 text-xs">
+              Nenhuma conta bancária Absa AIS vinculada ou carregada.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {aisAccounts.map(acc => (
+                <div key={acc.AccountId} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {acc.AccountSubType}
+                    </span>
+                    <span className="bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      {acc.Status}
+                    </span>
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-extrabold text-slate-900">{acc.Nickname}</h4>
+                    <p className="text-[11px] font-mono text-slate-500 mt-0.5">Nº Conta: {acc.AccountIdentification}</p>
+                  </div>
+                  <div className="border-t border-slate-100 pt-3 flex justify-between items-baseline">
+                    <span className="text-xs text-slate-500 font-semibold">Saldo Contabilístico:</span>
+                    <span className="text-base font-black text-slate-900">R {(Number(acc.Balance) || 0).toLocaleString("pt-PT", { minimumFractionDigits: 2 })} ZAR</span>
+                  </div>
                 </div>
-                <div>
-                  <h4 className="text-xs font-extrabold text-slate-900">{acc.Nickname}</h4>
-                  <p className="text-[11px] font-mono text-slate-500 mt-0.5">Nº Conta: {acc.AccountIdentification}</p>
-                </div>
-                <div className="border-t border-slate-100 pt-3 flex justify-between items-baseline">
-                  <span className="text-xs text-slate-500 font-semibold">Saldo Contabilístico:</span>
-                  <span className="text-base font-black text-slate-900">R {acc.Balance?.toLocaleString()}.00 ZAR</span>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           {/* Bank Feed */}
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
@@ -1020,7 +1068,9 @@ export default function AdminPaymentManagement() {
                   Movimentações bancárias conciliadas automaticamente com os registos de quotas do portal.
                 </p>
               </div>
-              <span className="text-xs font-mono text-slate-400">Último Sync: Agora</span>
+              <span className="text-xs font-mono text-slate-400">
+                {loading ? "A sincronizar..." : `${aisTransactions.length} movimento(s)`}
+              </span>
             </div>
 
             <div className="overflow-x-auto rounded-2xl border border-slate-200">
@@ -1036,7 +1086,13 @@ export default function AdminPaymentManagement() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {aisTransactions.map((t, idx) => (
+                  {aisTransactions.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        Sem movimentações bancárias no feed AIS.
+                      </td>
+                    </tr>
+                  ) : aisTransactions.map((t, idx) => (
                     <tr key={idx} className="hover:bg-slate-50/80 transition">
                       <td className="py-3 px-4 whitespace-nowrap text-slate-600">{t.BookingDateTime}</td>
                       <td className="py-3 px-4 font-bold text-slate-900">{t.TransactionInformation}</td>
@@ -1046,9 +1102,12 @@ export default function AdminPaymentManagement() {
                         + R {t.Amount?.Amount}.00
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span className="bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                          <Check className="w-2.5 h-2.5" />
-                          Conciliado
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                          t.Reconciled === false
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-slate-100 text-slate-700"
+                        }`}>
+                          {t.Reconciled === false ? "Pendente" : t.Reconciled === true ? "Conciliado" : "Registo AIS"}
                         </span>
                       </td>
                     </tr>
@@ -1076,7 +1135,11 @@ export default function AdminPaymentManagement() {
             </div>
 
             <div className="space-y-2.5">
-              {fxRates.map(rate => (
+              {fxRates.length === 0 ? (
+                <div className="p-8 text-center rounded-xl bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-400">
+                  Sem cotações cambiais disponíveis no momento.
+                </div>
+              ) : fxRates.map(rate => (
                 <div key={rate.currencyPair} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between">
                   <div>
                     <div className="font-extrabold text-xs text-slate-900">{rate.currencyPair}</div>
@@ -1232,7 +1295,7 @@ export default function AdminPaymentManagement() {
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Consumer Key</div>
                   <div className="text-xs font-mono text-slate-700 truncate">
-                    {tokenInfo.consumerKeyMasked || "absa••••••••mpla"}
+                    {tokenInfo.consumerKeyMasked || "Não configurado"}
                   </div>
                 </div>
               </div>
@@ -1363,8 +1426,8 @@ curl -k -X POST https://www.api.absa.africa:9443/oauth2/token \
                 Testar Conexão Absa Pay Gateway
               </button>
 
-              <span className="text-xs text-slate-400 font-mono">
-                Status: 100% SLA Ativo
+              <span className={`text-xs font-mono ${testResult ? (testResult.success ? "text-emerald-600" : "text-red-600") : "text-slate-400"}`}>
+                {testResult ? (testResult.success ? "Estado: Ligação confirmada" : "Estado: Falha na ligação") : "Estado: Aguardando teste"}
               </span>
             </div>
 
@@ -1465,8 +1528,8 @@ curl -k -X POST https://www.api.absa.africa:9443/oauth2/token \
                 Testar Conexão Gateway VodaPay
               </button>
 
-              <span className="text-xs text-slate-400 font-mono">
-                Status: SLA 99.99% Vodacom Network
+              <span className={`text-xs font-mono ${vodapayTestResult ? (vodapayTestResult.success ? "text-emerald-600" : "text-red-600") : "text-slate-400"}`}>
+                {vodapayTestResult ? (vodapayTestResult.success ? "Estado: Gateway operacional" : "Estado: Falha na ligação") : "Estado: Aguardando teste"}
               </span>
             </div>
 
@@ -1602,12 +1665,13 @@ curl -k -X POST https://www.api.absa.africa:9443/oauth2/token \
                 <button
                   type="button"
                   onClick={() => {
-                    setExportStartDate("2026-01-01");
-                    setExportEndDate("2026-12-31");
+                    const y = new Date().getFullYear();
+                    setExportStartDate(`${y}-01-01`);
+                    setExportEndDate(`${y}-12-31`);
                   }}
                   className="p-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 transition cursor-pointer text-center"
                 >
-                  Ano 2026 (YTD)
+                  Ano {new Date().getFullYear()} (YTD)
                 </button>
               </div>
             </div>
@@ -1707,6 +1771,16 @@ curl -k -X POST https://www.api.absa.africa:9443/oauth2/token \
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={pendingCancelSubId !== null}
+        title="Cancelar Mandato DebiCheck"
+        message="Tem a certeza de que deseja cancelar este mandato de débito automático Absa?"
+        confirmLabel="Confirmar Cancelamento"
+        variant="danger"
+        onConfirm={confirmCancelRecurring}
+        onCancel={() => setPendingCancelSubId(null)}
+      />
     </div>
   );
 }
