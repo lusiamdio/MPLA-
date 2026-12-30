@@ -85,6 +85,11 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
 
   // Sign up fields (Progressive steps)
   const [signUpStep, setSignUpStep] = useState(1);
+  const [registeredMemberInfo, setRegisteredMemberInfo] = useState<{
+    email: string;
+    membershipNo: string;
+    fullName: string;
+  } | null>(null);
   const [signUpData, setSignUpData] = useState({
     fullName: "",
     nationalId: "",
@@ -112,29 +117,67 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
   const profileFileInputRef = useRef<HTMLInputElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleProfileFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  // Compress uploaded photos on-device so they fit safely inside API limits (including Vercel 4.5MB limit) and save reliably
+  const compressImageFile = (file: File, maxDimension = 800, quality = 0.78): Promise<string> => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        const updated = { ...signUpData, photo: reader.result as string };
-        setSignUpData(updated);
-        saveSignUpDraft(updated, 4);
+      reader.onerror = () => reject(new Error("Não foi possível ler a imagem selecionada."));
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const img = new Image();
+        img.onerror = () => resolve(result);
+        img.onload = () => {
+          const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+          const width = Math.max(1, Math.round(img.width * scale));
+          const height = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(result);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = result;
       };
       reader.readAsDataURL(file);
+    });
+  };
+
+  const handleProfileFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 600, 0.8);
+      setSignUpData(prev => {
+        const updated = { ...prev, photo: compressed };
+        saveSignUpDraft(updated, 4);
+        return updated;
+      });
+    } catch {
+      setErrorMsg("Não foi possível processar a foto de perfil. Tente outra imagem.");
+    } finally {
+      e.target.value = "";
     }
   };
 
-  const handleCoverFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCoverFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const updated = { ...signUpData, coverPhoto: reader.result as string };
-        setSignUpData(updated);
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 1200, 0.72);
+      setSignUpData(prev => {
+        const updated = { ...prev, coverPhoto: compressed };
         saveSignUpDraft(updated, 4);
-      };
-      reader.readAsDataURL(file);
+        return updated;
+      });
+    } catch {
+      setErrorMsg("Não foi possível processar a imagem de capa. Tente outra imagem.");
+    } finally {
+      e.target.value = "";
     }
   };
 
@@ -142,34 +185,71 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraCountdown, setCameraCountdown] = useState<number | null>(null);
 
-  // Load persistent draft sign-up data
+  // Load persistent draft sign-up data (never restores passwords; ensures valid province/municipality/committee)
   useEffect(() => {
-    const savedDraft = localStorage.getItem("mpla_signup_draft") || localStorage.getItem("nda_signup_draft");
-    if (savedDraft) {
-      try {
+    try {
+      const savedDraft = localStorage.getItem("mpla_signup_draft") || localStorage.getItem("nda_signup_draft");
+      if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
-        setSignUpData(prev => ({ ...prev, ...parsed.data }));
-        if (parsed.step) {
-          setSignUpStep(parsed.step);
+        if (parsed?.data && typeof parsed.data === "object") {
+          const { password: _p, confirmPassword: _cp, ...safeData } = parsed.data;
+          setSignUpData(prev => {
+            const nextProv = safeData.province && PROVINCE_MAPPING[safeData.province] ? safeData.province : prev.province;
+            const mapped = PROVINCE_MAPPING[nextProv];
+            const nextMuni =
+              safeData.municipality && mapped?.municipalities.includes(safeData.municipality)
+                ? safeData.municipality
+                : mapped?.municipalities[0] || prev.municipality;
+            const nextComm =
+              safeData.committee && mapped?.committees.includes(safeData.committee)
+                ? safeData.committee
+                : mapped?.committees[0] || prev.committee;
+            return {
+              ...prev,
+              ...safeData,
+              province: nextProv,
+              municipality: nextMuni,
+              committee: nextComm,
+              password: "",
+              confirmPassword: ""
+            };
+          });
         }
-      } catch (e) {
-        console.error("Error parsing sign-up draft", e);
+        if (parsed?.step && Number(parsed.step) >= 1 && Number(parsed.step) <= 5) {
+          setSignUpStep(Number(parsed.step));
+        }
       }
+    } catch (e) {
+      console.error("Error parsing sign-up draft", e);
     }
   }, []);
 
-  // Save draft on change
+  // Save draft safely (strips passwords and oversized base64 images so QuotaExceededError never drops user fields)
   const saveSignUpDraft = (updatedData: typeof signUpData, step: number) => {
-    localStorage.setItem(
-      "mpla_signup_draft", 
-      JSON.stringify({ data: updatedData, step, timestamp: Date.now() })
-    );
+    try {
+      const { password: _p, confirmPassword: _cp, ...draftSafe } = updatedData;
+      const sanitizedDraft = {
+        ...draftSafe,
+        photo: draftSafe.photo && draftSafe.photo.length > 150_000 ? "" : draftSafe.photo,
+        coverPhoto: draftSafe.coverPhoto && draftSafe.coverPhoto.length > 150_000 ? "" : draftSafe.coverPhoto
+      };
+      localStorage.setItem(
+        "mpla_signup_draft",
+        JSON.stringify({ data: sanitizedDraft, step, timestamp: Date.now() })
+      );
+    } catch {
+      // Ignore storage quota errors so in-memory form progress stays uninterrupted
+    }
   };
 
   // Clear draft
   const clearSignUpDraft = () => {
-    localStorage.removeItem("mpla_signup_draft");
-    localStorage.removeItem("nda_signup_draft");
+    try {
+      localStorage.removeItem("mpla_signup_draft");
+      localStorage.removeItem("nda_signup_draft");
+    } catch {
+      // Ignore storage access errors
+    }
   };
 
   // Live Password Strength calculations
@@ -458,26 +538,79 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
     } else if (signUpStep === 4) {
       // Ensure photo is selected or captured
       if (!signUpData.photo) {
-        // Assign a default sample photo if empty
         const defaultPhoto = PHOTO_SAMPLES[Math.floor(Math.random() * PHOTO_SAMPLES.length)];
-        const updated = { ...signUpData, photo: defaultPhoto };
-        setSignUpData(updated);
-        saveSignUpDraft(updated, 5);
+        setSignUpData(prev => {
+          const updated = { ...prev, photo: defaultPhoto };
+          saveSignUpDraft(updated, 5);
+          return updated;
+        });
+      } else {
+        saveSignUpDraft(signUpData, 5);
       }
       setSignUpStep(5);
     }
   };
 
-  // Final Registration Submission
+  // Final Registration Submission (validates & normalizes all fields across steps before sending)
   const handleSignUpSubmit = async () => {
     setErrorMsg("");
-    setLoading(true);
 
+    const cleanFullName = signUpData.fullName.trim();
+    const cleanEmail = signUpData.email.trim().toLowerCase();
+    const cleanMobile = signUpData.mobile.trim();
+    const cleanPlaceOfBirth = signUpData.placeOfBirth.trim();
+    const cleanOccupation = signUpData.occupation.trim();
+    const cleanKinName = signUpData.kinName.trim();
+    const cleanKinPhone = signUpData.kinPhone.trim();
+
+    if (!cleanFullName || !signUpData.nationalId || !cleanMobile || !cleanPlaceOfBirth || !signUpData.dob || !cleanOccupation || !cleanKinName || !cleanKinPhone) {
+      setErrorMsg("Alguns dados do Passo 1 estão em falta. Por favor, volte ao Passo 1 e confirme todos os campos.");
+      setSignUpStep(1);
+      return;
+    }
+
+    const idValidation = validateAngolanIdentification(signUpData.nationalId, signUpData.idType);
+    if (!idValidation.valid) {
+      setErrorMsg(idValidation.error || "Número de identificação inválido.");
+      setSignUpStep(1);
+      return;
+    }
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !signUpData.password || signUpData.password.length < 8) {
+      setErrorMsg("Confirme o seu e-mail e defina a palavra-passe no Passo 2 antes de submeter.");
+      setSignUpStep(2);
+      return;
+    }
+
+    const mappedProv = PROVINCE_MAPPING[signUpData.province];
+    const resolvedMunicipality = signUpData.municipality || mappedProv?.municipalities[0] || "Cidade do Cabo";
+    const resolvedCommittee = signUpData.committee || mappedProv?.committees[0] || "Comité do MPLA na Cidade do Cabo";
+    const resolvedPhoto = signUpData.photo || PHOTO_SAMPLES[0];
+
+    const payload = {
+      ...signUpData,
+      fullName: cleanFullName,
+      email: cleanEmail,
+      mobile: cleanMobile,
+      nationalId: idValidation.formatted,
+      idType: idValidation.idType,
+      membershipNo: signUpData.membershipNo.trim().toUpperCase(),
+      placeOfBirth: cleanPlaceOfBirth,
+      occupation: cleanOccupation,
+      kinName: cleanKinName,
+      kinPhone: cleanKinPhone,
+      emergencyContact: { name: cleanKinName, phone: cleanKinPhone },
+      municipality: resolvedMunicipality,
+      committee: resolvedCommittee,
+      photo: resolvedPhoto
+    };
+
+    setLoading(true);
     try {
       const response = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(signUpData)
+        body: JSON.stringify(payload)
       });
 
       const data = await safeFetchJson(response, "O registo de militante não foi aceite. Verifique os dados introduzidos.");
@@ -485,10 +618,15 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
       if (data?.token) {
         setAuthToken(data.token);
       }
+      setRegisteredMemberInfo({
+        email: data?.user?.email || cleanEmail,
+        membershipNo: data?.user?.membershipNo || "MPLA-2026-GERADO",
+        fullName: data?.user?.fullName || cleanFullName
+      });
       clearSignUpDraft();
       setMode("success");
     } catch (err: any) {
-      setErrorMsg(err.message || "Failed to finalize registration.");
+      setErrorMsg(err.message || "Falha ao concluir o registo.");
     } finally {
       setLoading(false);
     }
@@ -1647,28 +1785,52 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                           <div className="flex items-center justify-between text-xs font-mono font-bold">
                             <button
                               type="button"
-                              onClick={() => setSignUpData({ ...signUpData, photoPositionX: Math.max(0, signUpData.photoPositionX - 10) })}
+                              onClick={() =>
+                                setSignUpData(prev => {
+                                  const next = { ...prev, photoPositionX: Math.max(0, prev.photoPositionX - 10) };
+                                  saveSignUpDraft(next, 4);
+                                  return next;
+                                })
+                              }
                               className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 cursor-pointer"
                             >
                               ⬅️ Esquerda
                             </button>
                             <button
                               type="button"
-                              onClick={() => setSignUpData({ ...signUpData, photoPositionY: Math.max(0, signUpData.photoPositionY - 10) })}
+                              onClick={() =>
+                                setSignUpData(prev => {
+                                  const next = { ...prev, photoPositionY: Math.max(0, prev.photoPositionY - 10) };
+                                  saveSignUpDraft(next, 4);
+                                  return next;
+                                })
+                              }
                               className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 cursor-pointer"
                             >
                               ⬆️ Subir
                             </button>
                             <button
                               type="button"
-                              onClick={() => setSignUpData({ ...signUpData, photoPositionY: Math.min(100, signUpData.photoPositionY + 10) })}
+                              onClick={() =>
+                                setSignUpData(prev => {
+                                  const next = { ...prev, photoPositionY: Math.min(100, prev.photoPositionY + 10) };
+                                  saveSignUpDraft(next, 4);
+                                  return next;
+                                })
+                              }
                               className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 cursor-pointer"
                             >
                               ⬇️ Baixar
                             </button>
                             <button
                               type="button"
-                              onClick={() => setSignUpData({ ...signUpData, photoPositionX: Math.min(100, signUpData.photoPositionX + 10) })}
+                              onClick={() =>
+                                setSignUpData(prev => {
+                                  const next = { ...prev, photoPositionX: Math.min(100, prev.photoPositionX + 10) };
+                                  saveSignUpDraft(next, 4);
+                                  return next;
+                                })
+                              }
                               className="px-2.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 cursor-pointer"
                             >
                               ➡️ Direita
@@ -2010,13 +2172,21 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
 
                 <div className="bg-[#F8FAFC] p-4 rounded-xl border border-[#E5E7EB] text-left space-y-2.5 max-w-sm mx-auto">
                   <p className="text-[10px] font-mono font-bold text-[#6B7280] uppercase tracking-wider">Credenciais de Acesso</p>
+                  {registeredMemberInfo?.fullName && (
+                    <div>
+                      <span className="text-[10px] text-[#6B7280] block">NOME COMPLETO</span>
+                      <span className="font-bold text-xs text-[#111827]">{registeredMemberInfo.fullName}</span>
+                    </div>
+                  )}
                   <div>
                     <span className="text-[10px] text-[#6B7280] block">IDENTIFICADOR</span>
-                    <span className="font-bold text-xs text-[#111827]">{signUpData.email}</span>
+                    <span className="font-bold text-xs text-[#111827]">{registeredMemberInfo?.email || signUpData.email}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-[#6B7280] block">Nº DE MILITANTE</span>
-                    <span className="font-mono text-xs font-bold text-[#C8102E]">MPLA-2026-GERADO</span>
+                    <span className="font-mono text-xs font-bold text-[#C8102E]">
+                      {registeredMemberInfo?.membershipNo || "MPLA-2026-GERADO"}
+                    </span>
                   </div>
                 </div>
 
@@ -2024,7 +2194,7 @@ export default function AuthPortal({ onLoginSuccess, onBackToWeb, initialMode }:
                   type="button"
                   onClick={() => {
                     setErrorMsg("");
-                    setIdentifier(signUpData.email);
+                    setIdentifier(registeredMemberInfo?.email || signUpData.email);
                     setPassword("");
                     setMode("signin");
                   }}

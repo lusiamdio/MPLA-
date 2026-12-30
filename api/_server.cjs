@@ -403,7 +403,7 @@ function getGeminiClient() {
   return aiClient;
 }
 var SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://yuykjagarpubbwpxsush.supabase.co";
-var SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl1eWtqYWdhcnB1YmJ3cHhzdXNoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU0MTc0MTEsImV4cCI6MjEwMDk5MzQxMX0.A6fgO8uhIhgY8YCauhvOglL4HrMdXlkVFhsBh1Pxt_k";
+var SUPABASE_ANON_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl1eWtqYWdhcnB1YmJ3cHhzdXNoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU0MTc0MTEsImV4cCI6MjEwMDk5MzQxMX0.A6fgO8uhIhgY8YCauhvOglL4HrMdXlkVFhsBh1Pxt_k";
 var SUPABASE_PROJECT_ID = process.env.SUPABASE_id || SUPABASE_URL.replace(/^https?:\/\//, "").split(".")[0] || "yuykjagarpubbwpxsush";
 var supabaseServer = (0, import_supabase_js.createClient)(SUPABASE_URL, SUPABASE_ANON_KEY);
 console.log(`[SUPABASE] Client initialized for project ${SUPABASE_PROJECT_ID} (${SUPABASE_URL})`);
@@ -1922,6 +1922,86 @@ app.post("/api/members", requireAdmin, (req, res) => {
   logAction("Super Admin", "National Admin", "Create Member", `Created member profile for ${newMember.fullName} (${finalMembershipNo})`);
   res.status(201).json(newMember);
 });
+function normalizeIsoDate(value, fallback = "1990-01-01") {
+  const raw = String(value ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (raw && !Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().split("T")[0];
+  }
+  return fallback;
+}
+async function upsertMemberToSupabase(member, passwordHash) {
+  const basePayload = {
+    id: member.id,
+    membership_no: member.membershipNo,
+    national_id: member.nationalId,
+    id_type: member.idType || "BI",
+    full_name: member.fullName,
+    email: member.email,
+    mobile: member.mobile,
+    photo: member.photo,
+    cover_photo: member.coverPhoto,
+    photo_position_x: Number(member.photoPositionX ?? 50),
+    photo_position_y: Number(member.photoPositionY ?? 50),
+    tracking_code: member.trackingCode,
+    role: member.role || "member",
+    status: member.status || "Active",
+    membership_level: member.membershipLevel || "Standard",
+    category: member.category || "General",
+    organization_wing: member.organizationWing || "Militante",
+    militancy_level: member.militancyLevel || "Militante",
+    province: member.province || "\xC1frica do Sul",
+    municipality: member.municipality || "Cidade do Cabo",
+    committee: member.committee || "Comit\xE9 do MPLA na Cidade do Cabo",
+    issuing_office: member.issuingOffice || "Cape Town",
+    registration_date: normalizeIsoDate(member.registrationDate, (/* @__PURE__ */ new Date()).toISOString().split("T")[0]),
+    physical_card_status: member.physicalCardStatus || "Verification",
+    physical_card_est_date: normalizeIsoDate(
+      member.physicalCardEstDate,
+      new Date(Date.now() + 14 * 24 * 3600 * 1e3).toISOString().split("T")[0]
+    ),
+    card_signature: member.cardSignature,
+    gender: member.gender || "Other",
+    dob: normalizeIsoDate(member.dob, "1990-01-01"),
+    place_of_birth: member.placeOfBirth || "Angola",
+    marital_status: member.maritalStatus || "Single",
+    emergency_contact: member.emergencyContact || { name: "Contacto de Emerg\xEAncia", phone: member.mobile || "" },
+    occupation: member.occupation || "Militante",
+    employer: member.employer || "Independente",
+    education: member.education || "Ensino Secund\xE1rio",
+    dues_balance: Number(member.duesBalance ?? 0),
+    outstanding_balance: Number(member.outstandingBalance ?? 0),
+    virtual_card_number: member.virtualCardNumber,
+    virtual_card_expiry: member.virtualCardExpiry,
+    virtual_card_balance: Number(member.virtualCardBalance ?? 0),
+    virtual_card_status: member.virtualCardStatus || "Active"
+  };
+  if (passwordHash) {
+    basePayload.password_hash = passwordHash;
+  }
+  try {
+    const { error } = await supabaseServer.from("members").upsert(basePayload, { onConflict: "id" });
+    if (!error) {
+      return { ok: true };
+    }
+    if (basePayload.password_hash && /password_hash/i.test(error.message || "")) {
+      const { password_hash: _omit, ...withoutHash } = basePayload;
+      const retry = await supabaseServer.from("members").upsert(withoutHash, { onConflict: "id" });
+      if (!retry.error) {
+        console.warn("[SUPABASE DB] Member saved without password_hash column. Run supabase_auth_fix.sql to enable DB hash persistence.");
+        return { ok: true };
+      }
+      console.warn(`[SUPABASE DB NOTICE] Member retry upsert failed: ${retry.error.code} - ${retry.error.message}`);
+      return { ok: false, error: retry.error.message };
+    }
+    console.warn(`[SUPABASE DB NOTICE] Member upsert note: ${error.code} - ${error.message}`);
+    return { ok: false, error: error.message };
+  } catch (err) {
+    console.warn(`[SUPABASE DB] Member sync warning: ${err?.message || err}`);
+    return { ok: false, error: err?.message || "Erro desconhecido ao sincronizar base de dados." };
+  }
+}
 app.post("/api/auth/register", authRateLimiter, async (req, res) => {
   const {
     fullName,
@@ -1937,15 +2017,28 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     photoPositionY,
     kinName,
     kinPhone,
+    emergencyContact,
     organizationWing,
     idType,
-    password
-  } = req.body;
-  if (!fullName || !nationalId || !mobile || !email) {
+    password,
+    placeOfBirth,
+    dob,
+    occupation,
+    gender,
+    maritalStatus,
+    employer,
+    education
+  } = req.body || {};
+  const cleanFullName = String(fullName || "").trim();
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanMobile = String(mobile || "").trim();
+  const rawNatId = String(nationalId || "").trim().toUpperCase().replace(/[\s-]/g, "");
+  if (!cleanFullName || !rawNatId || !cleanMobile || !cleanEmail) {
     return res.status(400).json({ error: "Par\xE2metros obrigat\xF3rios em falta: Nome Completo, N\xBA de Identifica\xE7\xE3o (BI/Passaporte), Telem\xF3vel e E-mail." });
   }
-  const cleanEmail = String(email).trim().toLowerCase();
-  const rawNatId = String(nationalId).trim().toUpperCase().replace(/[\s-]/g, "");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: "Por favor, introduza um endere\xE7o de e-mail v\xE1lido." });
+  }
   const idValidation = validateAngolanIdentification(rawNatId, idType);
   if (!idValidation.valid) {
     return res.status(400).json({
@@ -1954,6 +2047,15 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
   }
   const cleanNatId = idValidation.formatted;
   const verifiedIdType = idValidation.idType;
+  const cleanPlaceOfBirth = String(placeOfBirth || "").trim();
+  const cleanDob = normalizeIsoDate(dob, "1990-01-01");
+  const cleanOccupation = String(occupation || "").trim();
+  const cleanKinName = String(kinName || emergencyContact?.name || "").trim();
+  const cleanKinPhone = String(kinPhone || emergencyContact?.phone || "").trim();
+  const resolvedWing = organizationWing || "Militante";
+  let resolvedMilitancyLevel = "Militante";
+  if (resolvedWing === "JMPLA") resolvedMilitancyLevel = "Militante / JMPLA";
+  if (resolvedWing === "OMA") resolvedMilitancyLevel = "Militante / OMA";
   const existingIdx = members.findIndex(
     (m) => m.nationalId && m.nationalId.trim().toUpperCase() === cleanNatId || m.email && m.email.trim().toLowerCase() === cleanEmail
   );
@@ -1971,11 +2073,34 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
       });
     }
     existing.passwordHash = hashPassword(String(password));
-    recordMemberPassword(existing, existing.passwordHash);
-    existing.fullName = fullName ? String(fullName).trim() : existing.fullName;
-    existing.mobile = mobile ? String(mobile).trim() : existing.mobile;
+    existing.fullName = cleanFullName || existing.fullName;
+    existing.email = cleanEmail || existing.email;
+    existing.mobile = cleanMobile || existing.mobile;
+    existing.nationalId = cleanNatId;
+    existing.idType = verifiedIdType;
+    existing.organizationWing = resolvedWing;
+    existing.militancyLevel = resolvedMilitancyLevel;
+    if (province) existing.province = String(province).trim();
+    if (municipality) existing.municipality = String(municipality).trim();
+    if (committee) existing.committee = String(committee).trim();
+    if (cleanPlaceOfBirth) existing.placeOfBirth = cleanPlaceOfBirth;
+    if (dob) existing.dob = cleanDob;
+    if (cleanOccupation) existing.occupation = cleanOccupation;
+    if (cleanKinName || cleanKinPhone) {
+      existing.emergencyContact = {
+        name: cleanKinName || existing.emergencyContact?.name || "Contacto de Emerg\xEAncia",
+        phone: cleanKinPhone || existing.emergencyContact?.phone || existing.mobile
+      };
+    }
     if (photo) existing.photo = photo;
-    if (organizationWing) existing.organizationWing = organizationWing;
+    if (coverPhoto) existing.coverPhoto = coverPhoto;
+    if (photoPositionX !== void 0) existing.photoPositionX = Number(photoPositionX);
+    if (photoPositionY !== void 0) existing.photoPositionY = Number(photoPositionY);
+    if (!existing.cardSignature) {
+      existing.cardSignature = generateCardSignature(existing);
+    }
+    await upsertMemberToSupabase(existing, existing.passwordHash);
+    recordMemberPassword(existing, existing.passwordHash);
     if (cleanEmail) {
       try {
         const { data: saUser } = await supabaseServer.auth.signUp({
@@ -1986,7 +2111,14 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
               full_name: existing.fullName,
               national_id: existing.nationalId,
               mobile: existing.mobile,
-              membership_no: existing.membershipNo
+              membership_no: existing.membershipNo,
+              province: existing.province,
+              municipality: existing.municipality,
+              committee: existing.committee,
+              organization_wing: existing.organizationWing,
+              place_of_birth: existing.placeOfBirth,
+              dob: existing.dob,
+              occupation: existing.occupation
             }
           }
         });
@@ -1995,25 +2127,6 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
         }
       } catch (_e) {
       }
-    }
-    try {
-      const { error: upErr } = await supabaseServer.from("members").upsert({
-        id: existing.id,
-        membership_no: existing.membershipNo,
-        national_id: existing.nationalId,
-        id_type: existing.idType || "BI",
-        full_name: existing.fullName,
-        email: existing.email,
-        mobile: existing.mobile,
-        photo: existing.photo,
-        role: existing.role || "member",
-        status: existing.status || "Active",
-        organization_wing: existing.organizationWing || "Militante"
-      });
-      if (upErr) {
-        console.warn("[SUPABASE] Member update warning:", upErr.message);
-      }
-    } catch (_e) {
     }
     const claimedRole = existing.role === "admin" ? "admin" : "member";
     const claimToken = createSessionToken({
@@ -2027,23 +2140,19 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     const { passwordHash: _ph2, virtualCardCvv: _cvv2, ...safeUser } = existing;
     return res.status(200).json({ success: true, token: claimToken, user: safeUser, role: claimedRole, message: "Conta de militante ativada com sucesso." });
   }
-  const wing = organizationWing || req.body.organizationWing || "Militante";
-  let militancyLevel = "Militante";
-  if (wing === "JMPLA") militancyLevel = "Militante / JMPLA";
-  if (wing === "OMA") militancyLevel = "Militante / OMA";
-  const newId = `m-${Date.now()}`;
-  const provCodes = {
-    "Gauteng": "GP",
-    "Western Cape": "WC",
-    "KwaZulu-Natal": "KZN",
-    "Eastern Cape": "EC",
-    "Free State": "FS",
-    "Limpopo": "LP",
-    "Mpumalanga": "MP",
-    "North West": "NW",
-    "Northern Cape": "NC"
-  };
+  if (!password || String(password).length < 8) {
+    return res.status(400).json({
+      error: "Defina uma palavra-passe com pelo menos 8 caracteres para concluir o registo."
+    });
+  }
+  const newId = `m-${Date.now()}-${import_crypto.default.randomBytes(2).toString("hex")}`;
   const userProvidedNo = req.body.membershipNo ? String(req.body.membershipNo).trim().toUpperCase() : "";
+  const isMembershipNoTaken = userProvidedNo ? members.some((m) => m.membershipNo && m.membershipNo.trim().toUpperCase() === userProvidedNo) : false;
+  if (isMembershipNoTaken) {
+    return res.status(409).json({
+      error: "O N\xFAmero de Identifica\xE7\xE3o Militante informado j\xE1 est\xE1 atribu\xEDdo a outro registo. Deixe em branco para gerar automaticamente."
+    });
+  }
   const membershipNo = userProvidedNo || generateUniqueMembershipNo(members, province || "ZA");
   const trackingCode = `MPLA-CT-2026-${import_crypto.default.randomBytes(3).toString("hex").toUpperCase()}`;
   const defaultCover = "https://images.unsplash.com/photo-1541872703-74c5e44368f9?auto=format&fit=crop&w=1200&q=80";
@@ -2057,22 +2166,23 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     trackingCode,
     nationalId: cleanNatId,
     idType: verifiedIdType || idType || "BI",
-    fullName: String(fullName).trim(),
+    fullName: cleanFullName,
     email: cleanEmail,
-    mobile: String(mobile).trim(),
+    mobile: cleanMobile,
     photo: photo || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&h=150&fit=crop",
     coverPhoto: coverPhoto || defaultCover,
-    photoPositionX: photoPositionX ?? 50,
-    photoPositionY: photoPositionY ?? 50,
+    photoPositionX: Number(photoPositionX ?? 50),
+    photoPositionY: Number(photoPositionY ?? 50),
     canUpdatePhoto: true,
+    role: "member",
     status: "Active",
     membershipLevel: "Standard",
-    category: wing === "JMPLA" ? "Youth" : "General",
-    organizationWing: wing,
-    militancyLevel,
-    province: province || "Western Cape",
-    municipality: municipality || "City of Cape Town",
-    committee: committee || "Comit\xE9 do MPLA na Cidade do Cabo",
+    category: resolvedWing === "JMPLA" ? "Youth" : "General",
+    organizationWing: resolvedWing,
+    militancyLevel: resolvedMilitancyLevel,
+    province: province ? String(province).trim() : "\xC1frica do Sul",
+    municipality: municipality ? String(municipality).trim() : "Cidade do Cabo",
+    committee: committee ? String(committee).trim() : "Comit\xE9 do MPLA na Cidade do Cabo",
     issuingOffice: "Cape Town",
     registrationDate: (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
     physicalCardStatus: "Verification",
@@ -2080,13 +2190,17 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     outstandingBalance: 0,
     duesBalance: 0,
     paymentHistory: [],
-    gender: req.body.gender || "Other",
-    dob: req.body.dob || "1990-01-01",
-    maritalStatus: req.body.maritalStatus || "Single",
-    emergencyContact: { name: kinName || req.body.emergencyContact?.name || "Contacto de Emerg\xEAncia", phone: kinPhone || mobile },
-    occupation: req.body.occupation || "Militante",
-    employer: req.body.employer || "Independente",
-    education: req.body.education || "Ensino Secund\xE1rio",
+    gender: gender || "Other",
+    dob: cleanDob,
+    placeOfBirth: cleanPlaceOfBirth || "Angola",
+    maritalStatus: maritalStatus || "Single",
+    emergencyContact: {
+      name: cleanKinName || "Contacto de Emerg\xEAncia",
+      phone: cleanKinPhone || cleanMobile
+    },
+    occupation: cleanOccupation || "Militante",
+    employer: employer ? String(employer).trim() : "Independente",
+    education: education ? String(education).trim() : "Ensino Secund\xE1rio",
     leadershipRoles: ["Militante Recenseado"],
     registeredEvents: [],
     completedCourses: [],
@@ -2097,74 +2211,45 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     virtualCardBalance: 0,
     virtualCardStatus: "Active"
   };
-  if (password && String(password).length >= 8) {
-    newMember.passwordHash = hashPassword(String(password));
-    recordMemberPassword(newMember, newMember.passwordHash);
-    if (cleanEmail && cleanEmail.includes("@")) {
-      try {
-        const { data: supaUser, error: supaErr } = await supabaseServer.auth.signUp({
-          email: cleanEmail,
-          password: String(password),
-          options: {
-            data: {
-              full_name: newMember.fullName,
-              national_id: newMember.nationalId,
-              mobile: newMember.mobile,
-              membership_no: newMember.membershipNo,
-              province: newMember.province,
-              organization_wing: newMember.organizationWing
-            }
-          }
-        });
-        if (supaUser?.user) {
-          newMember.auth_user_id = supaUser.user.id;
-          console.log(`[SUPABASE AUTH] Successfully provisioned Supabase Auth User (${supaUser.user.id}) for ${cleanEmail}`);
-        } else if (supaErr) {
-          console.warn(`[SUPABASE AUTH] Registration notice: ${supaErr.message}`);
-        }
-      } catch (e) {
-        console.warn(`[SUPABASE AUTH] Sync exception: ${e.message}`);
-      }
-    }
-  }
+  newMember.passwordHash = hashPassword(String(password));
   newMember.cardSignature = generateCardSignature(newMember);
-  try {
-    const { error: supaDbErr } = await supabaseServer.from("members").upsert({
-      id: newMember.id,
-      membership_no: newMember.membershipNo,
-      national_id: newMember.nationalId,
-      id_type: newMember.idType || "BI",
-      full_name: newMember.fullName,
-      email: newMember.email,
-      mobile: newMember.mobile,
-      photo: newMember.photo,
-      cover_photo: newMember.coverPhoto,
-      photo_position_x: newMember.photoPositionX,
-      photo_position_y: newMember.photoPositionY,
-      tracking_code: newMember.trackingCode,
-      role: newMember.role || "member",
-      status: newMember.status || "Active",
-      membership_level: newMember.membershipLevel || "Standard",
-      category: newMember.category || "General",
-      organization_wing: newMember.organizationWing || "Militante",
-      militancy_level: newMember.militancyLevel || "Militante",
-      province: newMember.province || "Western Cape",
-      municipality: newMember.municipality || "City of Cape Town",
-      committee: newMember.committee || "Comit\xE9 do MPLA na Cidade do Cabo",
-      registration_date: newMember.registrationDate || (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
-      physical_card_status: newMember.physicalCardStatus || "Submitted",
-      card_signature: newMember.cardSignature,
-      occupation: newMember.occupation || "",
-      employer: newMember.employer || "",
-      education: newMember.education || ""
-    });
-    if (supaDbErr) {
-      console.warn(`[SUPABASE DB NOTICE] Member insert note: ${supaDbErr.code} - ${supaDbErr.message}`);
-    } else {
-      console.log(`[SUPABASE DB SUCCESS] Member ${newMember.membershipNo} saved to Supabase!`);
+  const dbResult = await upsertMemberToSupabase(newMember, newMember.passwordHash);
+  if (dbResult.ok) {
+    console.log(`[SUPABASE DB SUCCESS] Complete profile for ${newMember.membershipNo} saved to Supabase!`);
+  } else {
+    console.warn(`[SUPABASE DB WARNING] Member ${newMember.membershipNo} saved in memory/vault only: ${dbResult.error}`);
+  }
+  recordMemberPassword(newMember, newMember.passwordHash);
+  if (cleanEmail && cleanEmail.includes("@")) {
+    try {
+      const { data: supaUser, error: supaErr } = await supabaseServer.auth.signUp({
+        email: cleanEmail,
+        password: String(password),
+        options: {
+          data: {
+            full_name: newMember.fullName,
+            national_id: newMember.nationalId,
+            mobile: newMember.mobile,
+            membership_no: newMember.membershipNo,
+            province: newMember.province,
+            municipality: newMember.municipality,
+            committee: newMember.committee,
+            organization_wing: newMember.organizationWing,
+            place_of_birth: newMember.placeOfBirth,
+            dob: newMember.dob,
+            occupation: newMember.occupation
+          }
+        }
+      });
+      if (supaUser?.user) {
+        newMember.auth_user_id = supaUser.user.id;
+        console.log(`[SUPABASE AUTH] Successfully provisioned Supabase Auth User (${supaUser.user.id}) for ${cleanEmail}`);
+      } else if (supaErr) {
+        console.warn(`[SUPABASE AUTH] Registration notice: ${supaErr.message}`);
+      }
+    } catch (e) {
+      console.warn(`[SUPABASE AUTH] Sync exception: ${e.message}`);
     }
-  } catch (supaDbErr) {
-    console.warn(`[SUPABASE DB] Member sync warning: ${supaDbErr?.message || supaDbErr}`);
   }
   members.push(newMember);
   logAction(newMember.fullName, "Member Registration", "Create Account", `New militante registered: ${membershipNo}`);
@@ -2176,7 +2261,13 @@ app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     membershipNo: newMember.membershipNo
   });
   const { passwordHash: _ph, virtualCardCvv: _cvv, ...safeRegUser } = newMember;
-  res.status(201).json({ success: true, token: regToken, user: safeRegUser, role: "member" });
+  res.status(201).json({
+    success: true,
+    token: regToken,
+    user: safeRegUser,
+    role: "member",
+    persistedToDb: dbResult.ok
+  });
 });
 app.put("/api/members/:id", requireAuth, (req, res) => {
   const { id } = req.params;
@@ -5452,43 +5543,53 @@ async function syncFromSupabase() {
     if (!error && supaMembers && supaMembers.length > 0) {
       console.log(`[SUPABASE] Hydrating ${supaMembers.length} members from Supabase database`);
       supaMembers.forEach((sm) => {
-        const existingIdx = members.findIndex((m) => m.id === sm.id || m.membershipNo === sm.membership_no || sm.email && m.email === sm.email);
+        const cleanSmEmail = sm.email ? String(sm.email).trim().toLowerCase() : "";
+        const existingIdx = members.findIndex(
+          (m) => m.id === sm.id || sm.membership_no && m.membershipNo === sm.membership_no || cleanSmEmail && m.email && m.email.trim().toLowerCase() === cleanSmEmail
+        );
+        const existing = existingIdx >= 0 ? members[existingIdx] : void 0;
         const mapped = {
           id: sm.id,
-          membershipNo: sm.membership_no,
-          nationalId: sm.national_id,
-          idType: sm.id_type || "BI",
-          fullName: sm.full_name,
-          email: sm.email,
-          mobile: sm.mobile,
-          photo: sm.photo,
-          coverPhoto: sm.cover_photo,
-          photoPositionX: Number(sm.photo_position_x ?? 50),
-          photoPositionY: Number(sm.photo_position_y ?? 50),
-          trackingCode: sm.tracking_code,
-          role: sm.role || "member",
-          status: sm.status || "Active",
-          membershipLevel: sm.membership_level || "Standard",
-          category: sm.category || "General",
-          organizationWing: sm.organization_wing || "Militante",
-          militancyLevel: sm.militancy_level || "Militante",
-          province: sm.province || "Western Cape",
-          municipality: sm.municipality || "City of Cape Town",
-          committee: sm.committee || "Comit\xE9 do MPLA na Cidade do Cabo",
-          registrationDate: sm.registration_date || "2026-01-01",
-          physicalCardStatus: sm.physical_card_status || "Submitted",
-          physicalCardEstDate: sm.physical_card_est_date || "2026-08-01",
-          cardSignature: sm.card_signature,
-          gender: sm.gender || "Male",
-          dob: sm.dob || "1995-01-01",
-          placeOfBirth: sm.place_of_birth || "Angola",
-          occupation: sm.occupation || "",
-          employer: sm.employer || "",
-          education: sm.education || "",
-          emergencyContact: sm.emergency_contact || { name: "", phone: "" },
-          bio: sm.bio || "",
-          duesBalance: Number(sm.dues_balance || 0),
-          outstandingBalance: Number(sm.outstanding_balance || 0)
+          membershipNo: sm.membership_no || existing?.membershipNo,
+          nationalId: sm.national_id || existing?.nationalId,
+          idType: sm.id_type || existing?.idType || "BI",
+          fullName: sm.full_name || existing?.fullName,
+          email: sm.email || existing?.email,
+          mobile: sm.mobile || existing?.mobile,
+          photo: sm.photo || existing?.photo,
+          coverPhoto: sm.cover_photo || existing?.coverPhoto,
+          photoPositionX: Number(sm.photo_position_x ?? existing?.photoPositionX ?? 50),
+          photoPositionY: Number(sm.photo_position_y ?? existing?.photoPositionY ?? 50),
+          trackingCode: sm.tracking_code || existing?.trackingCode,
+          role: sm.role || existing?.role || "member",
+          status: sm.status || existing?.status || "Active",
+          membershipLevel: sm.membership_level || existing?.membershipLevel || "Standard",
+          category: sm.category || existing?.category || "General",
+          organizationWing: sm.organization_wing || existing?.organizationWing || "Militante",
+          militancyLevel: sm.militancy_level || existing?.militancyLevel || "Militante",
+          province: sm.province || existing?.province || "\xC1frica do Sul",
+          municipality: sm.municipality || existing?.municipality || "Cidade do Cabo",
+          committee: sm.committee || existing?.committee || "Comit\xE9 do MPLA na Cidade do Cabo",
+          issuingOffice: sm.issuing_office || existing?.issuingOffice || "Cape Town",
+          registrationDate: sm.registration_date || existing?.registrationDate || "2026-01-01",
+          physicalCardStatus: sm.physical_card_status || existing?.physicalCardStatus || "Submitted",
+          physicalCardEstDate: sm.physical_card_est_date || existing?.physicalCardEstDate || "2026-08-01",
+          cardSignature: sm.card_signature || existing?.cardSignature,
+          gender: sm.gender || existing?.gender || "Male",
+          dob: sm.dob || existing?.dob || "1995-01-01",
+          placeOfBirth: sm.place_of_birth || existing?.placeOfBirth || "Angola",
+          maritalStatus: sm.marital_status || existing?.maritalStatus || "Single",
+          occupation: sm.occupation || existing?.occupation || "",
+          employer: sm.employer || existing?.employer || "",
+          education: sm.education || existing?.education || "",
+          emergencyContact: sm.emergency_contact && (sm.emergency_contact.name || sm.emergency_contact.phone) ? sm.emergency_contact : existing?.emergencyContact || { name: "", phone: "" },
+          bio: sm.bio || existing?.bio || "",
+          duesBalance: Number(sm.dues_balance ?? existing?.duesBalance ?? 0),
+          outstandingBalance: Number(sm.outstanding_balance ?? existing?.outstandingBalance ?? 0),
+          virtualCardNumber: sm.virtual_card_number || existing?.virtualCardNumber,
+          virtualCardExpiry: sm.virtual_card_expiry || existing?.virtualCardExpiry,
+          virtualCardBalance: Number(sm.virtual_card_balance ?? existing?.virtualCardBalance ?? 0),
+          virtualCardStatus: sm.virtual_card_status || existing?.virtualCardStatus || "Active"
         };
         const savedPasswordHash = sm.password_hash || getStoredPasswordHash(sm.id, sm);
         if (savedPasswordHash) {
